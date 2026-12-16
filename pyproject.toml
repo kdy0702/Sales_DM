@@ -1,0 +1,9 @@
+[project]
+name = "sales-dm-copilot"
+version = "0.1.0"
+description = "FX-locked one-click B2B Sales DM automation & Sales DB AI Copilot"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

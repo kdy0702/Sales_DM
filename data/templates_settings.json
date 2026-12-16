@@ -1,0 +1,56 @@
+{
+  "templates": [
+    {
+      "template_id": "T01",
+      "dm_type": "맞춤 DM",
+      "target_industry": "전체",
+      "subject": "(광고) [영업팀] {거래처명} 담당자님께 드리는 {주요 상품} 안내",
+      "body": "{거래처명} 담당자님, 안녕하세요.\n{회사 소개}\n\n{맞춤 문구}\n\n이용 중이신 {주요 상품} 관련 단가를 정리해 드립니다.\n{단가표}\n\n궁금하신 점은 담당 {담당자명}에게 이 메일로 회신해 주세요.\n\n{회사 정보}\n{수신거부 안내}"
+    },
+    {
+      "template_id": "T02",
+      "dm_type": "표준 제안서 DM",
+      "target_industry": "전체",
+      "subject": "(광고) [영업팀] {업종} 고객사를 위한 제안 드립니다",
+      "body": "{거래처명} 담당자님, 안녕하세요.\n{회사 소개}\n\n{업종} 분야 고객사에 맞춘 상품과 서비스를 소개해 드립니다.\n{단가표}\n\n첫 거래 혜택: {첫 거래 혜택}\n\n담당: {담당자명}\n{회사 정보}\n{수신거부 안내}"
+    },
+    {
+      "template_id": "T03",
+      "dm_type": "표준 제안서 DM",
+      "target_industry": "공공·기관",
+      "subject": "(광고) [영업팀] 기관 구매 담당자님께 드리는 제안서",
+      "body": "{거래처명} 담당자님, 안녕하세요.\n{회사 소개}\n\n기관 구매 절차에 맞춰 견적서와 제출 서류를 준비해 드립니다.\n{단가표}\n\n첫 거래 혜택: {첫 거래 혜택}\n\n담당: {담당자명}\n{회사 정보}\n{수신거부 안내}"
+    }
+  ],
+  "settings": {
+    "company_name": "(예시) 우리회사",
+    "contact_info": "(예시) 02-000-0000 / sales@example.com",
+    "company_intro": "(예시) 저희는 기업 고객에게 제품과 설치·유지보수 서비스를 함께 제공합니다.",
+    "first_order_benefit": "(예시) 첫 거래 시 설치·교육 1회 무료",
+    "unsubscribe_notice": "(예시) 더 이상 받지 않으시려면 이 메일에 '수신거부'라고 회신해 주세요.",
+    "daily_dm_limit": 90,
+    "test_mode": true,
+    "test_recipient": "test@example.com",
+    "dc_warning_threshold_pct": 30.0,
+    "default_markup_pct": 20.0,
+    "fallback_fx_rate": 1470.0,
+    "manual_baseline_seconds": 600.0
+  },
+  "sales_reps": [
+    {
+      "rep_id": "EMP-01",
+      "name": "김영업",
+      "email": "sales1@example.com"
+    },
+    {
+      "rep_id": "EMP-02",
+      "name": "이영업",
+      "email": "sales2@example.com"
+    },
+    {
+      "rep_id": "EMP-03",
+      "name": "박영업",
+      "email": "sales3@example.com"
+    }
+  ]
+}

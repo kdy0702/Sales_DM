@@ -1,0 +1,47 @@
+[
+  {
+    "product_id": "P01",
+    "name": "기본형 패키지",
+    "category": "제품",
+    "unit": "세트",
+    "cost_krw": 400000,
+    "cost_usd": null,
+    "standard_price_krw": 520000
+  },
+  {
+    "product_id": "P02",
+    "name": "프리미엄 패키지",
+    "category": "제품",
+    "unit": "세트",
+    "cost_krw": 900000,
+    "cost_usd": null,
+    "standard_price_krw": 1200000
+  },
+  {
+    "product_id": "P03",
+    "name": "수입 부품 세트",
+    "category": "제품",
+    "unit": "박스",
+    "cost_krw": null,
+    "cost_usd": 120.0,
+    "standard_price_krw": 211680
+  },
+  {
+    "product_id": "P04",
+    "name": "설치·교육 서비스",
+    "category": "서비스",
+    "unit": "회",
+    "cost_krw": 150000,
+    "cost_usd": null,
+    "standard_price_krw": 300000
+  },
+  {
+    "product_id": "P05",
+    "name": "유지보수 서비스",
+    "category": "서비스",
+    "unit": "월",
+    "cost_krw": 60000,
+    "cost_usd": null,
+    "standard_price_krw": 150000
+  }
+]

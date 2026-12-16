@@ -1,0 +1,545 @@
+"""Sales DM Copilot: FX-Locked One-Click DM Dashboard & Sales DB AI Assistant."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+# Ensure project root is on sys.path whether launched via `streamlit run src/app.py` or `-m streamlit`.
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(_ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_ROOT_DIR))
+
+import pandas as pd
+import streamlit as st
+
+from src.chatbot import SALES_DM_QUICK_QUESTIONS, answer_sales_dm_question
+from src.db import DEFAULT_DATA_DIR, get_today_sent_count, load_all_data
+from src.dm_ai import refine_custom_message
+from src.dm_engine import (
+    build_dm_draft,
+    run_kpi2_audit,
+    send_dm,
+    validate_dm_eligibility,
+)
+from src.fx_engine import calculate_product_pricing, get_daily_fx_rate
+from src.llm_client import is_nvidia_configured
+from src.pdf_generator import generate_proposal_pdf
+
+KST = timezone(timedelta(hours=9))
+
+st.set_page_config(
+    page_title="Sales DM Copilot",
+    page_icon="📨",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+    .block-container { padding-top: 1.2rem; padding-bottom: 1.5rem; }
+    .fx-banner {
+        background: #EFF6FF;
+        border: 1px solid #BFDBFE;
+        border-radius: 10px;
+        padding: 0.65rem 1rem;
+        color: #1E3A8A;
+        font-size: 0.92rem;
+        margin-bottom: 0.8rem;
+    }
+    .fx-banner-sim {
+        background: #FEFCE8;
+        border: 1px solid #FDE047;
+        color: #854D0E;
+    }
+    .kpi-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 0.75rem 1rem;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .kpi-label { font-size: 0.78rem; color: #64748B; margin-bottom: 0.2rem; }
+    .kpi-val { font-size: 1.35rem; font-weight: 700; color: #0F172A; }
+    .kpi-sub { font-size: 0.76rem; color: #1D4ED8; margin-top: 0.15rem; }
+    .guard-pass {
+        background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534;
+        padding: 0.38rem 0.65rem; border-radius: 7px; font-size: 0.83rem; margin-bottom: 0.35rem;
+    }
+    .guard-fail {
+        background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;
+        padding: 0.38rem 0.65rem; border-radius: 7px; font-size: 0.83rem; margin-bottom: 0.35rem;
+    }
+    .chat-header-chip {
+        background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 999px;
+        padding: 0.25rem 0.7rem; font-size: 0.78rem; color: #334155; display: inline-block;
+        margin-bottom: 0.5rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def _init_session_state() -> None:
+    defaults: dict[str, Any] = {
+        "fx_force_refresh": False,
+        "custom_notes": {},
+        "custom_note_versions": {},
+        "ai_note_meta": {},
+        "chat_history": [],
+        "last_selected_customer_id": None,
+        "selection_started_at": time.perf_counter(),
+        "last_send_result": None,
+        "audit_result": None,
+    }
+    for key, val in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = val
+
+
+def _customer_option_label(cust: dict[str, Any], eligible: bool) -> str:
+    badge = "발송 가능" if eligible else "🚫 차단"
+    return f"{cust['customer_id']} · {cust['name']} [{cust['customer_type']} / {badge}]"
+
+
+def _compute_kpi1_stats(dm_logs: list[dict[str, Any]], baseline_sec: float) -> tuple[str, str]:
+    sent_times = [
+        float(log["elapsed_seconds"])
+        for log in dm_logs
+        if log.get("status") == "발송완료" and float(log.get("elapsed_seconds") or 0) > 0
+    ]
+    if not sent_times:
+        return "대기 중 (목표 <30초)", f"기존 수동 {int(baseline_sec)}초 대비 ≥95% 단축 목표"
+    avg_sec = sum(sent_times) / len(sent_times)
+    reduction_pct = max(0.0, (1.0 - avg_sec / baseline_sec) * 100.0)
+    return f"{avg_sec:.1f}초", f"기존 {int(baseline_sec)}초 대비 {reduction_pct:.1f}% 단축 ({len(sent_times)}건)"
+
+
+def main() -> None:
+    _init_session_state()
+    db_state = load_all_data(DEFAULT_DATA_DIR)
+    settings = db_state["settings"]
+    customers = db_state["customers"]
+    products = db_state["products"]
+    templates = db_state["templates"]
+    dm_logs = db_state["dm_logs"]
+    ref_date = datetime.now(KST).date()
+
+    # --- Minimal Sidebar ---
+    with st.sidebar:
+        st.subheader("⚙️ 운영 제어")
+        if st.button("🔄 09:00 기준 환율 새로고침", use_container_width=True):
+            st.session_state["fx_force_refresh"] = True
+
+        sim_enabled = st.toggle("시연용 환율 변동 시뮬레이션", value=False)
+        sim_rate = None
+        if sim_enabled:
+            sim_rate = st.slider(
+                "시뮬레이션 USD/KRW 환율 (원)",
+                min_value=1300,
+                max_value=1650,
+                value=1550,
+                step=10,
+            )
+
+        st.divider()
+        test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", True)))
+        if test_mode:
+            st.caption(f"수신 대상: `{settings.get('test_recipient', '')}`")
+        else:
+            st.warning("실제 고객 이메일 주소가 발송 대상으로 지정됩니다.")
+
+        st.divider()
+        force_offline = st.checkbox("오프라인 결정론 모드 강제", value=False)
+        ai_live = is_nvidia_configured() and not force_offline
+        if ai_live:
+            st.success("AI 엔진: NVIDIA NIM Live 연결")
+        else:
+            st.info("AI 엔진: 오프라인 결정론 폴백 (키 불필요)")
+
+    # --- FX & Pricing Calculation ---
+    fx_snapshot = get_daily_fx_rate(
+        data_dir=DEFAULT_DATA_DIR,
+        force_refresh=bool(st.session_state.pop("fx_force_refresh", False)),
+        offline=force_offline,
+        simulated_rate=sim_rate,
+        fallback_rate=float(settings.get("fallback_fx_rate") or 1470.0),
+    )
+    baseline_fx = float(settings.get("fallback_fx_rate") or 1470.0)
+    markup_pct = float(settings.get("default_markup_pct") or 20.0)
+    pricing_rows = calculate_product_pricing(
+        products=products,
+        fx_rate_krw=float(fx_snapshot["rate_krw"]),
+        markup_pct=markup_pct,
+        baseline_fx_rate=baseline_fx,
+    )
+
+    today_sent = get_today_sent_count(dm_logs, reference_date=ref_date)
+    daily_limit = int(settings.get("daily_dm_limit") or 90)
+    baseline_sec = float(settings.get("manual_baseline_seconds") or 600.0)
+    kpi1_val, kpi1_sub = _compute_kpi1_stats(dm_logs, baseline_sec)
+
+    # Pre-evaluate all customers for dropdown badges & KPI 2 stats
+    if st.session_state["audit_result"] is None or sim_enabled:
+        st.session_state["audit_result"] = run_kpi2_audit(
+            customers, pricing_rows, fx_snapshot, templates, settings, reference_date=ref_date
+        )
+    audit_res = st.session_state["audit_result"]
+    case_map = {c["case_id"]: c for c in audit_res["cases"]}
+
+    # --- Top Header & KPI Cards ---
+    st.title("📨 Sales DM Copilot")
+    st.caption("고객 선택 → 09:00 KST 환율 자동 반영 → 5중 가드레일 검증 → 원클릭 DM 발송 & Sales DB AI 어시스턴트")
+
+    banner_cls = "fx-banner fx-banner-sim" if fx_snapshot["status"] == "simulated" else "fx-banner"
+    st.markdown(
+        f'<div class="{banner_cls}">'
+        f'<b>💱 적용 환율: 1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</b> &nbsp;|&nbsp; '
+        f'{fx_snapshot["basis_note"]} &nbsp;|&nbsp; 기준시각: {fx_snapshot["fixed_at_kst"]} &nbsp;|&nbsp; '
+        f'출처: {fx_snapshot["source"]}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+    if fx_snapshot.get("warning"):
+        st.warning(fx_snapshot["warning"])
+
+    k1, k2, k3 = st.columns(3)
+    with k1:
+        st.markdown(
+            f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송 / 한도</div>'
+            f'<div class="kpi-val">{today_sent} / {daily_limit}건</div>'
+            f'<div class="kpi-sub">{"테스트 모드 ON" if test_mode else "실발송 모드"}</div></div>',
+            unsafe_allow_html=True,
+        )
+    with k2:
+        st.markdown(
+            f'<div class="kpi-card"><div class="kpi-label">KPI 1 · 건당 평균 처리 시간</div>'
+            f'<div class="kpi-val">{kpi1_val}</div>'
+            f'<div class="kpi-sub">{kpi1_sub}</div></div>',
+            unsafe_allow_html=True,
+        )
+    with k3:
+        st.markdown(
+            f'<div class="kpi-card"><div class="kpi-label">KPI 2 · 오기입·오발송 오류율</div>'
+            f'<div class="kpi-val">{audit_res["error_rate_pct"]:.1f}%</div>'
+            f'<div class="kpi-sub">12건 검증 · 발송가능 {audit_res["eligible_correctly"]} / 자동차단 {audit_res["blocked_correctly"]}</div></div>',
+            unsafe_allow_html=True,
+        )
+
+    st.write("")
+
+    # --- Main 2-Column Workspace ---
+    col_main, col_chat = st.columns([2.05, 1.0], gap="large")
+
+    with col_main:
+        tab_dm, tab_kpi = st.tabs(["🚀 원클릭 DM 발송", "📊 발송 이력 & KPI 검증"])
+
+        with tab_dm:
+            customer_ids = [c["customer_id"] for c in customers]
+            label_map = {
+                c["customer_id"]: _customer_option_label(
+                    c, case_map[c["customer_id"]]["actual"] == "발송 가능"
+                )
+                for c in customers
+            }
+            selected_cid = st.selectbox(
+                "1. 대상 고객 선택 (드롭다운)",
+                options=customer_ids,
+                format_func=lambda cid: label_map[cid],
+                key="selected_customer_dropdown",
+            )
+            if st.session_state["last_selected_customer_id"] != selected_cid:
+                st.session_state["last_selected_customer_id"] = selected_cid
+                st.session_state["selection_started_at"] = time.perf_counter()
+
+            customer = db_state["customer_map"][selected_cid]
+            custom_note_override = st.session_state["custom_notes"].get(selected_cid)
+            note_ver = st.session_state["custom_note_versions"].get(selected_cid, 0)
+
+            base_draft = build_dm_draft(
+                customer=customer,
+                pricing_rows=pricing_rows,
+                fx_snapshot=fx_snapshot,
+                templates=templates,
+                settings=settings,
+                custom_note_override=custom_note_override,
+            )
+
+            # Customer Summary + Guardrail Card
+            c_info, c_guard = st.columns([1.05, 1.0], gap="medium")
+            with c_info:
+                st.markdown("##### 📋 고객 요약")
+                contact_txt = f"{customer.get('contact_name', '')} {customer.get('contact_title', '')}".strip() or "-"
+                st.markdown(
+                    f"- **거래처**: `{customer['customer_id']}` {customer['name']} ({customer['industry']})\n"
+                    f"- **고객구분 / DM유형**: `{customer['customer_type']}` → **{base_draft['dm_type']}** (`{base_draft['template_id']}`)\n"
+                    f"- **영업담당 / 고객담당**: {customer['rep_name']} / {contact_txt}\n"
+                    f"- **이메일**: `{customer.get('email') or '-'}`\n"
+                    f"- **누적매출 / 최근거래**: {customer['total_sales']:,}원 ({customer['sale_count']}건) / {customer['last_sale_date'] or '없음'}\n"
+                    f"- **니즈·메모**: {customer.get('needs_memo') or '등록된 메모 없음'}"
+                )
+
+            # Pricing Table + Margin Defense Banner
+            st.markdown("##### 💱 2. 기준환율 자동 반영 단가표")
+            price_df = pd.DataFrame(
+                [
+                    {
+                        "코드": r["product_id"],
+                        "상품·서비스명": r["name"],
+                        "단위": r["unit"],
+                        "원가 구분": f"USD ${r['cost_usd']:.0f}" if r["is_fx_linked"] else "원화 고정",
+                        "적용 단위원가": f"{r['unit_cost_krw']:,}원",
+                        "적용 판매단가": f"{r['applied_price_krw']:,}원",
+                        "기준 대비": f"{r['price_diff_krw']:+,}원" if r["is_fx_linked"] else "-",
+                        "예상 이익률": f"{r['margin_pct']:.1f}%",
+                    }
+                    for r in pricing_rows
+                ]
+            )
+            st.dataframe(price_df, use_container_width=True, hide_index=True)
+
+            p03 = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
+            if p03 and abs(float(fx_snapshot["rate_krw"]) - baseline_fx) >= 0.5:
+                st.info(
+                    f"🛡️ **역마진 방어 효과 ({p03['name']})**: 기준환율 {baseline_fx:,.0f}원 대비 "
+                    f"현재 {float(fx_snapshot['rate_krw']):,.2f}원 반영 시 판매단가 **{p03['applied_price_krw']:,}원** "
+                    f"({p03['price_diff_krw']:+,}원 조정) · **이익률 {p03['margin_pct']:.1f}% 방어** "
+                    f"(옛 단가 {p03['baseline_price_krw']:,}원 유지 시 이익률 {p03['old_price_margin_pct']:.1f}%로 하락)."
+                )
+
+            # DM Draft Editor + AI Refine
+            draft_head_l, draft_head_r = st.columns([1.4, 1.0])
+            with draft_head_l:
+                st.markdown("##### ✉️ 3. DM 초안 및 AI 맞춤 문구")
+            with draft_head_r:
+                if st.button("✨ AI로 맞춤 문구 다듬기", key=f"ai_refine_{selected_cid}", use_container_width=True):
+                    ai_res = refine_custom_message(
+                        customer=customer,
+                        pricing_rows=pricing_rows,
+                        fx_snapshot=fx_snapshot,
+                        offline=force_offline,
+                    )
+                    st.session_state["custom_notes"][selected_cid] = ai_res["message"]
+                    st.session_state["custom_note_versions"][selected_cid] = note_ver + 1
+                    st.session_state["ai_note_meta"][selected_cid] = ai_res
+                    st.rerun()
+
+            if selected_cid in st.session_state["ai_note_meta"]:
+                meta = st.session_state["ai_note_meta"][selected_cid]
+                mode_tag = "NVIDIA NIM 생성" if meta["used_live_llm"] else "오프라인 안전 문구"
+                st.caption(f"✨ {mode_tag} · 수치/변수 검증 통과" + (f" ({meta['fallback_reason']})" if meta.get("fallback_reason") else ""))
+
+            fx_key_part = f"{float(fx_snapshot['rate_krw']):.2f}"
+            subject_key = f"dm_subject_{selected_cid}_{fx_key_part}_{note_ver}"
+            body_key = f"dm_body_{selected_cid}_{fx_key_part}_{note_ver}"
+
+            edited_subject = st.text_input("DM 제목", value=base_draft["subject"], key=subject_key)
+            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=230, key=body_key)
+
+            final_draft = {
+                **base_draft,
+                "subject": edited_subject,
+                "body": edited_body,
+            }
+
+            # Live 5-Point Guardrail Evaluation (tracks live edits too!)
+            validation = validate_dm_eligibility(
+                customer=customer,
+                subject=edited_subject,
+                body=edited_body,
+                today_sent_count=today_sent,
+                settings=settings,
+                reference_date=ref_date,
+            )
+
+            with c_guard:
+                st.markdown("##### 🛡️ 5중 발송 가드레일 (오발송 0%)")
+                for chk in validation["checks"]:
+                    cls = "guard-pass" if chk["passed"] else "guard-fail"
+                    icon = "✅" if chk["passed"] else "🚫"
+                    st.markdown(
+                        f'<div class="{cls}">{icon} <b>{chk["label"]}</b>: {chk["detail"]}</div>',
+                        unsafe_allow_html=True,
+                    )
+
+            # Action Buttons: PDF Download + One-Click Send
+            pdf_bytes = generate_proposal_pdf(
+                customer=customer,
+                dm_draft=final_draft,
+                pricing_rows=pricing_rows,
+                fx_snapshot=fx_snapshot,
+                settings=settings,
+            )
+            btn_pdf, btn_send = st.columns(2)
+            with btn_pdf:
+                st.download_button(
+                    label="📄 제안서 PDF 다운로드",
+                    data=pdf_bytes,
+                    file_name=f"proposal_{selected_cid}_{ref_date.isoformat()}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                )
+            with btn_send:
+                if st.button(
+                    "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 가드레일 차단됨 (발송 불가)",
+                    type="primary",
+                    disabled=not validation["eligible"],
+                    use_container_width=True,
+                ):
+                    elapsed = max(0.1, time.perf_counter() - float(st.session_state["selection_started_at"]))
+                    res = send_dm(
+                        customer=customer,
+                        dm_draft=final_draft,
+                        pricing_rows=pricing_rows,
+                        fx_snapshot=fx_snapshot,
+                        settings=settings,
+                        dm_logs=dm_logs,
+                        data_dir=DEFAULT_DATA_DIR,
+                        elapsed_seconds=elapsed,
+                        reference_date=ref_date,
+                        test_mode_override=test_mode,
+                        save_pdf=True,
+                    )
+                    st.session_state["last_send_result"] = res
+                    st.session_state["selection_started_at"] = time.perf_counter()
+                    st.rerun()
+
+            if st.session_state["last_send_result"]:
+                last_res = st.session_state["last_send_result"]
+                entry = last_res["log_entry"]
+                if last_res["ok"]:
+                    st.success(
+                        f"✅ 발송 완료: **{entry['customer_name']}** → `{entry['recipient']}` | "
+                        f"{entry['delivery_channel']} | 적용 환율 {entry['fx_rate_krw']:,.2f}원 | "
+                        f"소요 시간 **{entry['elapsed_seconds']:.1f}초**"
+                    )
+                else:
+                    st.error(f"🚫 발송 차단: {'; '.join(entry.get('blocking_reasons', []))}")
+
+        with tab_kpi:
+            st.markdown("##### ⏱️ KPI 1 · 건당 처리 시간 단축 비교")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Before (기존 시트 수동 6단계)", f"{int(baseline_sec)}초 (10분)")
+            m2.metric("After (원클릭 실측 평균)", kpi1_val)
+            m3.metric("목표 달성 기준", "30초 이내 (≥95% 단축)")
+
+            st.divider()
+            h_left, h_right = st.columns([1.6, 1.0])
+            with h_left:
+                st.markdown("##### 🛡️ KPI 2 · 5중 가드레일 원클릭 자가검증 (12건)")
+            with h_right:
+                if st.button("🧪 KPI 2 전체 검증 다시 실행", use_container_width=True):
+                    st.session_state["audit_result"] = run_kpi2_audit(
+                        customers, pricing_rows, fx_snapshot, templates, settings, reference_date=ref_date
+                    )
+                    st.rerun()
+
+            audit_df = pd.DataFrame(st.session_state["audit_result"]["cases"])
+            audit_df = audit_df.rename(
+                columns={
+                    "case_id": "ID",
+                    "customer_name": "대상 / 테스트 케이스",
+                    "expected": "기대 결과",
+                    "actual": "실제 판정",
+                    "matched": "정확도 일치",
+                    "reason": "판정 사유",
+                }
+            )
+            st.dataframe(audit_df, use_container_width=True, hide_index=True)
+
+            st.divider()
+            st.markdown("##### 📜 DM 발송·차단 로그 (`data/dm_logs.json`)")
+            if dm_logs:
+                logs_df = pd.DataFrame(list(reversed(dm_logs)))
+                st.dataframe(logs_df, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "📥 발송 로그 JSON 다운로드",
+                    data=json.dumps(dm_logs, ensure_ascii=False, indent=2),
+                    file_name=f"dm_logs_{ref_date.isoformat()}.json",
+                    mime="application/json",
+                )
+            else:
+                st.info("아직 발송 기록이 없습니다. 왼쪽 탭에서 발송 가능한 고객을 선택해 원클릭 발송을 실행해 보세요.")
+
+    # --- Right Docked Sales DB AI Chatbot ---
+    with col_chat:
+        st.subheader("💬 Sales DB AI 어시스턴트")
+        st.markdown(
+            f'<div class="chat-header-chip">🔗 연동 고객: <b>{customer["customer_id"]} {customer["name"]}</b></div>',
+            unsafe_allow_html=True,
+        )
+
+        st.caption("자주 묻는 질문 (원클릭 질의)")
+        for idx, q_text in enumerate(SALES_DM_QUICK_QUESTIONS):
+            if st.button(q_text, key=f"quick_q_{idx}", use_container_width=True):
+                res = answer_sales_dm_question(
+                    question=q_text,
+                    db_state=db_state,
+                    fx_snapshot=fx_snapshot,
+                    pricing_rows=pricing_rows,
+                    selected_customer_id=selected_cid,
+                    chat_history=st.session_state["chat_history"],
+                    offline=force_offline,
+                    reference_date=ref_date,
+                )
+                st.session_state["chat_history"].append({"role": "user", "content": q_text})
+                st.session_state["chat_history"].append(
+                    {
+                        "role": "assistant",
+                        "content": res["answer"],
+                        "citations": res["citations"],
+                        "used_live_llm": res["used_live_llm"],
+                    }
+                )
+                st.rerun()
+
+        chat_box = st.container(height=420, border=True)
+        with chat_box:
+            if not st.session_state["chat_history"]:
+                st.caption(
+                    "거래처 내역, 미수금(세금계산서 미발행·입금 미확인), 오늘 기준환율, DM 발송 가능 여부를 물어보세요."
+                )
+            for msg in st.session_state["chat_history"]:
+                with st.chat_message(msg["role"]):
+                    st.markdown(msg["content"])
+                    if msg["role"] == "assistant" and msg.get("citations"):
+                        mode_lbl = "NVIDIA NIM" if msg.get("used_live_llm") else "오프라인 DB 검증"
+                        st.caption(f"근거 ({mode_lbl}): " + " · ".join(msg["citations"]))
+
+        user_prompt = st.chat_input("거래처·매출·환율·DM 발송 여부를 질문하세요...")
+        if user_prompt:
+            res = answer_sales_dm_question(
+                question=user_prompt,
+                db_state=db_state,
+                fx_snapshot=fx_snapshot,
+                pricing_rows=pricing_rows,
+                selected_customer_id=selected_cid,
+                chat_history=st.session_state["chat_history"],
+                offline=force_offline,
+                reference_date=ref_date,
+            )
+            st.session_state["chat_history"].append({"role": "user", "content": user_prompt})
+            st.session_state["chat_history"].append(
+                {
+                    "role": "assistant",
+                    "content": res["answer"],
+                    "citations": res["citations"],
+                    "used_live_llm": res["used_live_llm"],
+                }
+            )
+            st.rerun()
+
+        if st.session_state["chat_history"]:
+            if st.button("🗑️ 대화 초기화", use_container_width=True):
+                st.session_state["chat_history"] = []
+                st.rerun()
+
+
+if __name__ == "__main__":
+    main()
