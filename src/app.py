@@ -23,12 +23,12 @@ from src.db import DEFAULT_DATA_DIR, get_today_sent_count, load_all_data
 from src.dm_ai import refine_custom_message
 from src.dm_engine import (
     build_dm_draft,
-    run_kpi2_audit,
+    is_smtp_configured,
     send_dm,
     validate_dm_eligibility,
 )
 from src.fx_engine import calculate_product_pricing, get_daily_fx_rate
-from src.llm_client import is_nvidia_configured
+from src.llm_client import get_api_key, is_nvidia_configured
 from src.pdf_generator import generate_proposal_pdf
 
 KST = timezone(timedelta(hours=9))
@@ -175,7 +175,6 @@ def _init_session_state() -> None:
         "last_selected_customer_id": None,
         "selection_started_at": time.perf_counter(),
         "last_send_result": None,
-        "audit_result": None,
         "session_dm_logs": None,
         "pending_toast": None,
     }
@@ -187,19 +186,6 @@ def _init_session_state() -> None:
 def _customer_option_label(cust: dict[str, Any], eligible: bool) -> str:
     badge = "발송 가능" if eligible else "🚫 차단"
     return f"{cust['customer_id']} · {cust['name']} [{cust['customer_type']} / {badge}]"
-
-
-def _compute_kpi1_stats(dm_logs: list[dict[str, Any]], baseline_sec: float) -> tuple[str, str]:
-    sent_times = [
-        float(log["elapsed_seconds"])
-        for log in dm_logs
-        if log.get("status") == "발송완료" and float(log.get("elapsed_seconds") or 0) > 0
-    ]
-    if not sent_times:
-        return "대기 중 (목표 <30초)", f"기존 수동 {int(baseline_sec)}초 대비 ≥95% 단축 목표"
-    avg_sec = sum(sent_times) / len(sent_times)
-    reduction_pct = max(0.0, (1.0 - avg_sec / baseline_sec) * 100.0)
-    return f"{avg_sec:.1f}초", f"기존 {int(baseline_sec)}초 대비 {reduction_pct:.1f}% 단축 ({len(sent_times)}건)"
 
 
 def _run_chat_query(
@@ -273,10 +259,18 @@ def main() -> None:
 
         st.divider()
         test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", True)))
+        default_test_email = get_api_key("TEST_RECIPIENT") or str(settings.get("test_recipient") or "test@example.com")
+        test_recipient_input = default_test_email
         if test_mode:
-            st.caption(f"수신 대상: `{settings.get('test_recipient', '')}`")
+            test_recipient_input = st.text_input("테스트 수신 이메일", value=default_test_email)
         else:
             st.warning("실제 고객 이메일 주소가 발송 대상으로 지정됩니다.")
+
+        smtp_ready = is_smtp_configured()
+        if smtp_ready:
+            st.success("메일 발송: SMTP 실발송 연결됨")
+        else:
+            st.caption("메일 발송: 시뮬레이션 모드 (Secrets에 SMTP 설정 시 실발송)")
 
         st.divider()
         force_offline = st.checkbox("오프라인 결정론 모드 강제", value=False)
@@ -305,17 +299,25 @@ def main() -> None:
 
     today_sent = get_today_sent_count(dm_logs, reference_date=ref_date)
     daily_limit = int(settings.get("daily_dm_limit") or 90)
-    baseline_sec = float(settings.get("manual_baseline_seconds") or 600.0)
-    kpi1_val, kpi1_sub = _compute_kpi1_stats(dm_logs, baseline_sec)
 
-    if st.session_state["audit_result"] is None or sim_enabled:
-        st.session_state["audit_result"] = run_kpi2_audit(
-            customers, pricing_rows, fx_snapshot, templates, settings, reference_date=ref_date
+    eligible_map: dict[str, bool] = {}
+    for cust in customers:
+        d = build_dm_draft(cust, pricing_rows, fx_snapshot, templates, settings)
+        v = validate_dm_eligibility(
+            customer=cust,
+            subject=d["subject"],
+            body=d["body"],
+            today_sent_count=today_sent,
+            settings=settings,
+            reference_date=ref_date,
         )
-    audit_res = st.session_state["audit_result"]
-    case_map = {c["case_id"]: c for c in audit_res["cases"]}
+        eligible_map[cust["customer_id"]] = v["eligible"]
 
-    # --- Top Header & KPI Cards ---
+    eligible_count = sum(1 for ok in eligible_map.values() if ok)
+    blocked_count = len(customers) - eligible_count
+    p03_top = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
+
+    # --- Top Header & Operational Summary Cards ---
     st.title("📨 Sales DM Copilot")
     st.caption("고객 선택 → 09:00 KST 환율 자동 반영 → 5중 가드레일 검증 → 원클릭 DM 발송 & Sales DB AI 어시스턴트")
 
@@ -334,23 +336,24 @@ def main() -> None:
     k1, k2, k3 = st.columns(3)
     with k1:
         st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송 / 한도</div>'
+            f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송</div>'
             f'<div class="kpi-val">{today_sent} / {daily_limit}건</div>'
             f'<div class="kpi-sub">{"테스트 모드 ON" if test_mode else "실발송 모드"}</div></div>',
             unsafe_allow_html=True,
         )
     with k2:
         st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">KPI 1 · 건당 평균 처리 시간</div>'
-            f'<div class="kpi-val">{kpi1_val}</div>'
-            f'<div class="kpi-sub">{kpi1_sub}</div></div>',
+            f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
+            f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
+            f'<div class="kpi-sub">가드레일 차단 {blocked_count}곳</div></div>',
             unsafe_allow_html=True,
         )
     with k3:
+        p03_price_txt = f"{p03_top['applied_price_krw']:,}원" if p03_top else "-"
         st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">KPI 2 · 오기입·오발송 오류율</div>'
-            f'<div class="kpi-val">{audit_res["error_rate_pct"]:.1f}%</div>'
-            f'<div class="kpi-sub">12건 검증 · 발송가능 {audit_res["eligible_correctly"]} / 자동차단 {audit_res["blocked_correctly"]}</div></div>',
+            f'<div class="kpi-card"><div class="kpi-label">수입 품목(P03) 적용 단가</div>'
+            f'<div class="kpi-val">{p03_price_txt}</div>'
+            f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원 연동</div></div>',
             unsafe_allow_html=True,
         )
 
@@ -360,14 +363,12 @@ def main() -> None:
     col_main, col_chat = st.columns([2.0, 1.05], gap="large")
 
     with col_main:
-        tab_dm, tab_kpi = st.tabs(["🚀 원클릭 DM 발송", "📊 발송 이력 & KPI 검증"])
+        tab_dm, tab_logs = st.tabs(["🚀 원클릭 DM 발송", "📜 발송 이력"])
 
         with tab_dm:
             customer_ids = [c["customer_id"] for c in customers]
             label_map = {
-                c["customer_id"]: _customer_option_label(
-                    c, case_map[c["customer_id"]]["actual"] == "발송 가능"
-                )
+                c["customer_id"]: _customer_option_label(c, eligible_map[c["customer_id"]])
                 for c in customers
             }
             selected_cid = st.selectbox(
@@ -526,6 +527,7 @@ def main() -> None:
                         elapsed_seconds=elapsed,
                         reference_date=ref_date,
                         test_mode_override=test_mode,
+                        test_recipient_override=test_recipient_input,
                         save_pdf=True,
                     )
                     st.session_state["session_dm_logs"] = list(res["dm_logs"])
@@ -557,7 +559,7 @@ def main() -> None:
                         f'• <b>발송 채널</b>: {entry["delivery_channel"]}<br/>'
                         f'• <b>적용 환율 / P03 단가</b>: {entry["fx_rate_krw"]:,.2f}원 / {entry["p03_applied_price_krw"]:,}원<br/>'
                         f'• <b>첨부 제안서 PDF</b>: <code>{entry.get("pdf_filename", "")}</code> &nbsp;|&nbsp; '
-                        f'<b>KPI 1 소요 시간</b>: <b>{entry["elapsed_seconds"]:.1f}초</b>'
+                        f'<b>처리 시간</b>: <b>{entry["elapsed_seconds"]:.1f}초</b>'
                         f'</div>'
                         f'<a class="mailto-btn" href="{mailto_href}" target="_blank">📧 내 메일 앱에서 바로 열기</a>'
                         f'</div>',
@@ -566,50 +568,19 @@ def main() -> None:
                 else:
                     st.error(f"🚫 발송 차단: {'; '.join(entry.get('blocking_reasons', []))}")
 
-        with tab_kpi:
-            st.markdown("##### ⏱️ KPI 1 · 건당 처리 시간 단축 비교")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Before (기존 시트 수동 6단계)", f"{int(baseline_sec)}초 (10분)")
-            m2.metric("After (원클릭 실측 평균)", kpi1_val)
-            m3.metric("목표 달성 기준", "30초 이내 (≥95% 단축)")
-
-            st.divider()
-            h_left, h_right = st.columns([1.6, 1.0])
-            with h_left:
-                st.markdown("##### 🛡️ KPI 2 · 5중 가드레일 원클릭 자가검증 (12건)")
-            with h_right:
-                if st.button("🧪 KPI 2 전체 검증 다시 실행", use_container_width=True):
-                    st.session_state["audit_result"] = run_kpi2_audit(
-                        customers, pricing_rows, fx_snapshot, templates, settings, reference_date=ref_date
-                    )
-                    st.rerun()
-
-            audit_df = pd.DataFrame(st.session_state["audit_result"]["cases"])
-            audit_df = audit_df.rename(
-                columns={
-                    "case_id": "ID",
-                    "customer_name": "대상 / 테스트 케이스",
-                    "expected": "기대 결과",
-                    "actual": "실제 판정",
-                    "matched": "정확도 일치",
-                    "reason": "판정 사유",
-                }
-            )
-            st.dataframe(audit_df, use_container_width=True, hide_index=True)
-
-            st.divider()
-            st.markdown("##### 📜 DM 발송·차단 로그 (`data/dm_logs.json`)")
+        with tab_logs:
+            st.markdown("##### 📜 DM 발송·차단 이력 (`data/dm_logs.json`)")
             if dm_logs:
                 logs_df = pd.DataFrame(list(reversed(dm_logs)))
                 st.dataframe(logs_df, use_container_width=True, hide_index=True)
                 st.download_button(
-                    "📥 발송 로그 JSON 다운로드",
+                    "📥 발송 이력 JSON 다운로드",
                     data=json.dumps(dm_logs, ensure_ascii=False, indent=2),
                     file_name=f"dm_logs_{ref_date.isoformat()}.json",
                     mime="application/json",
                 )
             else:
-                st.info("아직 발송 기록이 없습니다. 왼쪽 탭에서 발송 가능한 고객을 선택해 원클릭 발송을 실행해 보세요.")
+                st.info("아직 발송 기록이 없습니다. '원클릭 DM 발송' 탭에서 발송 가능한 고객을 선택해 실행해 보세요.")
 
     # --- Right Docked Sales DB AI Chatbot ---
     with col_chat:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import smtplib
 from datetime import date, datetime, timedelta, timezone
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from src.db import DEFAULT_DATA_DIR, append_dm_log, get_today_sent_count
+from src.llm_client import get_api_key
 from src.pdf_generator import generate_proposal_pdf
 
 KST = timezone(timedelta(hours=9))
@@ -239,6 +239,11 @@ def validate_dm_eligibility(
     }
 
 
+def is_smtp_configured() -> bool:
+    """Return True when SMTP_HOST, SMTP_USER, and SMTP_PASS are configured."""
+    return bool(get_api_key("SMTP_HOST") and get_api_key("SMTP_USER") and get_api_key("SMTP_PASS"))
+
+
 def _send_via_smtp_if_configured(
     recipient: str,
     reply_to: str,
@@ -247,15 +252,15 @@ def _send_via_smtp_if_configured(
     pdf_bytes: bytes,
     pdf_filename: str,
 ) -> tuple[bool, str]:
-    """Send real email with PDF attachment if SMTP env vars are set; else report simulation."""
-    host = os.getenv("SMTP_HOST", "").strip()
-    user = os.getenv("SMTP_USER", "").strip()
-    password = os.getenv("SMTP_PASS", "").strip()
+    """Send real email with PDF attachment if SMTP env/secrets are set; else report simulation."""
+    host = get_api_key("SMTP_HOST")
+    user = get_api_key("SMTP_USER")
+    password = get_api_key("SMTP_PASS")
     if not (host and user and password):
         return False, "시뮬레이션 발송 (SMTP 미설정 · 로컬 로그 및 PDF 저장)"
 
-    port = int(os.getenv("SMTP_PORT", "587") or 587)
-    sender = os.getenv("SMTP_FROM", "").strip() or user
+    port = int(get_api_key("SMTP_PORT") or 587)
+    sender = get_api_key("SMTP_FROM") or user
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -289,6 +294,7 @@ def send_dm(
     elapsed_seconds: float | None = None,
     reference_date: date | None = None,
     test_mode_override: bool | None = None,
+    test_recipient_override: str | None = None,
     save_pdf: bool = True,
 ) -> dict[str, Any]:
     """Re-validate 5 guardrails, generate PDF, dispatch DM (or block), and persist dm_logs.json."""
@@ -306,11 +312,10 @@ def send_dm(
     )
 
     test_mode = bool(settings.get("test_mode", True)) if test_mode_override is None else test_mode_override
-    target_email = (
-        str(settings.get("test_recipient") or customer.get("email") or "")
-        if test_mode
-        else str(customer.get("email") or "")
+    fallback_test_email = str(test_recipient_override or "").strip() or str(
+        settings.get("test_recipient") or customer.get("email") or ""
     )
+    target_email = fallback_test_email if test_mode else str(customer.get("email") or "")
     p03_row = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
     p03_price = int(p03_row["applied_price_krw"]) if p03_row else 0
 
