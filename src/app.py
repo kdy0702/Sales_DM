@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 # Ensure project root is on sys.path whether launched via `streamlit run src/app.py` or `-m streamlit`.
 _ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -42,7 +43,7 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 1.5rem; }
+    .block-container { padding-top: 1.15rem; padding-bottom: 1.5rem; }
     .fx-banner {
         background: #EFF6FF;
         border: 1px solid #BFDBFE;
@@ -75,10 +76,88 @@ st.markdown(
         background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;
         padding: 0.38rem 0.65rem; border-radius: 7px; font-size: 0.83rem; margin-bottom: 0.35rem;
     }
-    .chat-header-chip {
-        background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 999px;
-        padding: 0.25rem 0.7rem; font-size: 0.78rem; color: #334155; display: inline-block;
-        margin-bottom: 0.5rem;
+    .receipt-card {
+        background: linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%);
+        border: 1.5px solid #34D399;
+        border-radius: 10px;
+        padding: 0.85rem 1rem;
+        margin-top: 0.65rem;
+        margin-bottom: 0.65rem;
+        color: #064E3B;
+    }
+    .receipt-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        margin-bottom: 0.35rem;
+        color: #065F46;
+    }
+    .receipt-meta {
+        font-size: 0.84rem;
+        line-height: 1.5;
+    }
+    .mailto-btn {
+        display: inline-block;
+        margin-top: 0.55rem;
+        background: #0F172A;
+        color: #FFFFFF !important;
+        text-decoration: none;
+        padding: 0.42rem 0.85rem;
+        border-radius: 7px;
+        font-size: 0.82rem;
+        font-weight: 600;
+    }
+    .mailto-btn:hover { background: #1E293B; }
+    .chat-hero {
+        background: linear-gradient(135deg, #1E3A8A 0%, #1D4ED8 100%);
+        border-radius: 12px;
+        padding: 0.85rem 1rem;
+        color: #FFFFFF;
+        margin-bottom: 0.6rem;
+        box-shadow: 0 2px 6px rgba(30, 58, 138, 0.16);
+    }
+    .chat-hero-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        white-space: nowrap;
+        margin-bottom: 0.2rem;
+    }
+    .chat-hero-sub {
+        font-size: 0.76rem;
+        color: #DBEAFE;
+    }
+    .chat-pill-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-bottom: 0.6rem;
+    }
+    .chat-pill {
+        background: #F1F5F9;
+        border: 1px solid #CBD5E1;
+        border-radius: 999px;
+        padding: 0.2rem 0.6rem;
+        font-size: 0.74rem;
+        color: #334155;
+        font-weight: 500;
+    }
+    .chat-pill-live {
+        background: #ECFDF5;
+        border-color: #A7F3D0;
+        color: #065F46;
+    }
+    .chat-pill-offline {
+        background: #EFF6FF;
+        border-color: #BFDBFE;
+        color: #1E40AF;
+    }
+    .chat-welcome-box {
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 10px;
+        padding: 0.85rem 0.95rem;
+        font-size: 0.84rem;
+        color: #475569;
+        line-height: 1.55;
     }
     </style>
     """,
@@ -97,6 +176,8 @@ def _init_session_state() -> None:
         "selection_started_at": time.perf_counter(),
         "last_send_result": None,
         "audit_result": None,
+        "session_dm_logs": None,
+        "pending_toast": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -121,14 +202,56 @@ def _compute_kpi1_stats(dm_logs: list[dict[str, Any]], baseline_sec: float) -> t
     return f"{avg_sec:.1f}초", f"기존 {int(baseline_sec)}초 대비 {reduction_pct:.1f}% 단축 ({len(sent_times)}건)"
 
 
+def _run_chat_query(
+    q_text: str,
+    db_state: dict[str, Any],
+    fx_snapshot: dict[str, Any],
+    pricing_rows: list[dict[str, Any]],
+    selected_cid: str,
+    force_offline: bool,
+    ref_date: Any,
+) -> None:
+    res = answer_sales_dm_question(
+        question=q_text,
+        db_state=db_state,
+        fx_snapshot=fx_snapshot,
+        pricing_rows=pricing_rows,
+        selected_customer_id=selected_cid,
+        chat_history=st.session_state["chat_history"],
+        offline=force_offline,
+        reference_date=ref_date,
+    )
+    st.session_state["chat_history"].append({"role": "user", "content": q_text})
+    st.session_state["chat_history"].append(
+        {
+            "role": "assistant",
+            "content": res["answer"],
+            "citations": res["citations"],
+            "used_live_llm": res["used_live_llm"],
+        }
+    )
+    st.rerun()
+
+
 def main() -> None:
     _init_session_state()
+
+    if st.session_state["pending_toast"]:
+        st.toast(st.session_state["pending_toast"], icon="🚀")
+        st.session_state["pending_toast"] = None
+
     db_state = load_all_data(DEFAULT_DATA_DIR)
     settings = db_state["settings"]
     customers = db_state["customers"]
     products = db_state["products"]
     templates = db_state["templates"]
-    dm_logs = db_state["dm_logs"]
+
+    if st.session_state["session_dm_logs"] is None:
+        st.session_state["session_dm_logs"] = list(db_state["dm_logs"])
+    elif len(db_state["dm_logs"]) > len(st.session_state["session_dm_logs"]):
+        st.session_state["session_dm_logs"] = list(db_state["dm_logs"])
+
+    dm_logs = st.session_state["session_dm_logs"]
     ref_date = datetime.now(KST).date()
 
     # --- Minimal Sidebar ---
@@ -185,7 +308,6 @@ def main() -> None:
     baseline_sec = float(settings.get("manual_baseline_seconds") or 600.0)
     kpi1_val, kpi1_sub = _compute_kpi1_stats(dm_logs, baseline_sec)
 
-    # Pre-evaluate all customers for dropdown badges & KPI 2 stats
     if st.session_state["audit_result"] is None or sim_enabled:
         st.session_state["audit_result"] = run_kpi2_audit(
             customers, pricing_rows, fx_snapshot, templates, settings, reference_date=ref_date
@@ -235,7 +357,7 @@ def main() -> None:
     st.write("")
 
     # --- Main 2-Column Workspace ---
-    col_main, col_chat = st.columns([2.05, 1.0], gap="large")
+    col_main, col_chat = st.columns([2.0, 1.05], gap="large")
 
     with col_main:
         tab_dm, tab_kpi = st.tabs(["🚀 원클릭 DM 발송", "📊 발송 이력 & KPI 검증"])
@@ -316,7 +438,7 @@ def main() -> None:
             # DM Draft Editor + AI Refine
             draft_head_l, draft_head_r = st.columns([1.4, 1.0])
             with draft_head_l:
-                st.markdown("##### ✉️ 3. DM 초안 및 AI 맞춤 문구")
+                st.markdown("##### ✉️ 3. DM 초안 및 공식 제안서 PDF")
             with draft_head_r:
                 if st.button("✨ AI로 맞춤 문구 다듬기", key=f"ai_refine_{selected_cid}", use_container_width=True):
                     ai_res = refine_custom_message(
@@ -340,7 +462,7 @@ def main() -> None:
             body_key = f"dm_body_{selected_cid}_{fx_key_part}_{note_ver}"
 
             edited_subject = st.text_input("DM 제목", value=base_draft["subject"], key=subject_key)
-            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=230, key=body_key)
+            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=210, key=body_key)
 
             final_draft = {
                 **base_draft,
@@ -348,7 +470,6 @@ def main() -> None:
                 "body": edited_body,
             }
 
-            # Live 5-Point Guardrail Evaluation (tracks live edits too!)
             validation = validate_dm_eligibility(
                 customer=customer,
                 subject=edited_subject,
@@ -368,7 +489,7 @@ def main() -> None:
                         unsafe_allow_html=True,
                     )
 
-            # Action Buttons: PDF Download + One-Click Send
+            # Action Buttons: Official Proposal PDF Download + One-Click DM Send
             pdf_bytes = generate_proposal_pdf(
                 customer=customer,
                 dm_draft=final_draft,
@@ -379,7 +500,7 @@ def main() -> None:
             btn_pdf, btn_send = st.columns(2)
             with btn_pdf:
                 st.download_button(
-                    label="📄 제안서 PDF 다운로드",
+                    label="📄 공식 견적·제안서 PDF 다운로드",
                     data=pdf_bytes,
                     file_name=f"proposal_{selected_cid}_{ref_date.isoformat()}.pdf",
                     mime="application/pdf",
@@ -388,6 +509,7 @@ def main() -> None:
             with btn_send:
                 if st.button(
                     "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 가드레일 차단됨 (발송 불가)",
+                    key="btn_one_click_send_dm",
                     type="primary",
                     disabled=not validation["eligible"],
                     use_container_width=True,
@@ -406,18 +528,40 @@ def main() -> None:
                         test_mode_override=test_mode,
                         save_pdf=True,
                     )
+                    st.session_state["session_dm_logs"] = list(res["dm_logs"])
                     st.session_state["last_send_result"] = res
                     st.session_state["selection_started_at"] = time.perf_counter()
+                    if res["ok"]:
+                        entry = res["log_entry"]
+                        st.session_state["pending_toast"] = (
+                            f"{entry['customer_name']} 발송 완료! ({entry['elapsed_seconds']:.1f}초 · P03 {entry['p03_applied_price_krw']:,}원)"
+                        )
+                    else:
+                        st.session_state["pending_toast"] = "가드레일에 의해 발송이 차단되었습니다."
                     st.rerun()
 
             if st.session_state["last_send_result"]:
                 last_res = st.session_state["last_send_result"]
                 entry = last_res["log_entry"]
                 if last_res["ok"]:
-                    st.success(
-                        f"✅ 발송 완료: **{entry['customer_name']}** → `{entry['recipient']}` | "
-                        f"{entry['delivery_channel']} | 적용 환율 {entry['fx_rate_krw']:,.2f}원 | "
-                        f"소요 시간 **{entry['elapsed_seconds']:.1f}초**"
+                    mailto_href = (
+                        f"mailto:{quote(str(entry['recipient']))}"
+                        f"?subject={quote(str(last_res.get('mail_subject', edited_subject)))}"
+                        f"&body={quote(str(last_res.get('mail_body', edited_body)))}"
+                    )
+                    st.markdown(
+                        f'<div class="receipt-card">'
+                        f'<div class="receipt-title">✅ 원클릭 DM 발송 완료 ({entry["timestamp_kst"]})</div>'
+                        f'<div class="receipt-meta">'
+                        f'• <b>수신 거래처</b>: {entry["customer_name"]} (<code>{entry["recipient"]}</code>)<br/>'
+                        f'• <b>발송 채널</b>: {entry["delivery_channel"]}<br/>'
+                        f'• <b>적용 환율 / P03 단가</b>: {entry["fx_rate_krw"]:,.2f}원 / {entry["p03_applied_price_krw"]:,}원<br/>'
+                        f'• <b>첨부 제안서 PDF</b>: <code>{entry.get("pdf_filename", "")}</code> &nbsp;|&nbsp; '
+                        f'<b>KPI 1 소요 시간</b>: <b>{entry["elapsed_seconds"]:.1f}초</b>'
+                        f'</div>'
+                        f'<a class="mailto-btn" href="{mailto_href}" target="_blank">📧 내 메일 앱에서 바로 열기</a>'
+                        f'</div>',
+                        unsafe_allow_html=True,
                     )
                 else:
                     st.error(f"🚫 발송 차단: {'; '.join(entry.get('blocking_reasons', []))}")
@@ -469,74 +613,72 @@ def main() -> None:
 
     # --- Right Docked Sales DB AI Chatbot ---
     with col_chat:
-        st.subheader("💬 Sales DB AI 어시스턴트")
         st.markdown(
-            f'<div class="chat-header-chip">🔗 연동 고객: <b>{customer["customer_id"]} {customer["name"]}</b></div>',
+            '<div class="chat-hero">'
+            '<div class="chat-hero-title">💬 Sales DB Copilot</div>'
+            '<div class="chat-hero-sub">거래처 · 매출 · 환율 · 발송 규정 실시간 DB 질의</div>'
+            '</div>',
             unsafe_allow_html=True,
         )
 
-        st.caption("자주 묻는 질문 (원클릭 질의)")
-        for idx, q_text in enumerate(SALES_DM_QUICK_QUESTIONS):
-            if st.button(q_text, key=f"quick_q_{idx}", use_container_width=True):
-                res = answer_sales_dm_question(
-                    question=q_text,
-                    db_state=db_state,
-                    fx_snapshot=fx_snapshot,
-                    pricing_rows=pricing_rows,
-                    selected_customer_id=selected_cid,
-                    chat_history=st.session_state["chat_history"],
-                    offline=force_offline,
-                    reference_date=ref_date,
-                )
-                st.session_state["chat_history"].append({"role": "user", "content": q_text})
-                st.session_state["chat_history"].append(
-                    {
-                        "role": "assistant",
-                        "content": res["answer"],
-                        "citations": res["citations"],
-                        "used_live_llm": res["used_live_llm"],
-                    }
-                )
-                st.rerun()
+        engine_cls = "chat-pill chat-pill-live" if ai_live else "chat-pill chat-pill-offline"
+        engine_txt = "🟢 NVIDIA NIM Live" if ai_live else "🔵 오프라인 DB 검증"
+        st.markdown(
+            f'<div class="chat-pill-row">'
+            f'<span class="{engine_cls}">{engine_txt}</span>'
+            f'<span class="chat-pill">🔗 {customer["customer_id"]} {customer["name"]}</span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
 
-        chat_box = st.container(height=420, border=True)
+        st.caption("원클릭 빠른 질문")
+        quick_buttons = [
+            ("💱 P03 환율·단가", SALES_DM_QUICK_QUESTIONS[0]),
+            ("🛡️ 발송 가능·차단", SALES_DM_QUICK_QUESTIONS[1]),
+            ("🏢 선택 고객 요약", f"{customer['name']} 최근 거래 내역과 고객 니즈 메모 요약해줘"),
+            ("🧾 미발행·미입금", SALES_DM_QUICK_QUESTIONS[3]),
+        ]
+        qb_row1 = st.columns(2, gap="small")
+        for idx in range(2):
+            label, q_full = quick_buttons[idx]
+            with qb_row1[idx]:
+                if st.button(label, key=f"quick_q_{idx}", use_container_width=True):
+                    _run_chat_query(q_full, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
+
+        qb_row2 = st.columns(2, gap="small")
+        for idx in range(2, 4):
+            label, q_full = quick_buttons[idx]
+            with qb_row2[idx - 2]:
+                if st.button(label, key=f"quick_q_{idx}", use_container_width=True):
+                    _run_chat_query(q_full, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
+
+        chat_box = st.container(height=430, border=True)
         with chat_box:
             if not st.session_state["chat_history"]:
-                st.caption(
-                    "거래처 내역, 미수금(세금계산서 미발행·입금 미확인), 오늘 기준환율, DM 발송 가능 여부를 물어보세요."
+                st.markdown(
+                    '<div class="chat-welcome-box">'
+                    '<b>안녕하세요! Sales DB Copilot입니다.</b><br/>'
+                    '위의 빠른 질문 버튼을 누르거나 아래 입력창에 궁금한 내용을 적어주세요.<br/><br/>'
+                    '• <i>"환율 오르면 P03 단가 얼마야?"</i><br/>'
+                    '• <i>"이 고객 최근 거래랑 메모 알려줘"</i><br/>'
+                    '• <i>"세금계산서 미발행 건만 정리해줘"</i>'
+                    '</div>',
+                    unsafe_allow_html=True,
                 )
             for msg in st.session_state["chat_history"]:
                 with st.chat_message(msg["role"]):
                     st.markdown(msg["content"])
                     if msg["role"] == "assistant" and msg.get("citations"):
                         mode_lbl = "NVIDIA NIM" if msg.get("used_live_llm") else "오프라인 DB 검증"
-                        st.caption(f"근거 ({mode_lbl}): " + " · ".join(msg["citations"]))
+                        with st.expander(f"📎 근거 출처 ({mode_lbl})", expanded=False):
+                            st.caption(" · ".join(msg["citations"]))
 
         user_prompt = st.chat_input("거래처·매출·환율·DM 발송 여부를 질문하세요...")
         if user_prompt:
-            res = answer_sales_dm_question(
-                question=user_prompt,
-                db_state=db_state,
-                fx_snapshot=fx_snapshot,
-                pricing_rows=pricing_rows,
-                selected_customer_id=selected_cid,
-                chat_history=st.session_state["chat_history"],
-                offline=force_offline,
-                reference_date=ref_date,
-            )
-            st.session_state["chat_history"].append({"role": "user", "content": user_prompt})
-            st.session_state["chat_history"].append(
-                {
-                    "role": "assistant",
-                    "content": res["answer"],
-                    "citations": res["citations"],
-                    "used_live_llm": res["used_live_llm"],
-                }
-            )
-            st.rerun()
+            _run_chat_query(user_prompt, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
 
         if st.session_state["chat_history"]:
-            if st.button("🗑️ 대화 초기화", use_container_width=True):
+            if st.button("🗑️ 대화 기록 지우기", use_container_width=True):
                 st.session_state["chat_history"] = []
                 st.rerun()
 

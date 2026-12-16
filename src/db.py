@@ -128,7 +128,11 @@ def append_dm_log(
     log_path = Path(data_dir) / "dm_logs.json"
     logs: list[dict[str, Any]] = _read_json(log_path, [])
     logs.append(entry)
-    _write_json(log_path, logs)
+    try:
+        _write_json(log_path, logs)
+    except OSError:
+        # Read-only or ephemeral deployments still receive the updated in-memory list.
+        pass
     return logs
 
 

@@ -1,8 +1,9 @@
-"""ReportLab Korean PDF proposal and FX-locked price-sheet generator."""
+"""ReportLab Korean PDF official B2B quotation & proposal generator (distinct from DM copy)."""
 
 from __future__ import annotations
 
 import io
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -15,6 +16,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+KST = timezone(timedelta(hours=9))
 _FONT_CACHE: tuple[str, str] | None = None
 
 
@@ -65,9 +67,83 @@ def _register_korean_fonts() -> tuple[str, str]:
 
 
 def _p(text: str, style: ParagraphStyle) -> Paragraph:
-    """Escape XML entities and preserve line breaks for ReportLab Paragraph."""
+    """Render plain text safely inside ReportLab Paragraph without raw HTML tag leaks."""
     safe = escape(str(text or "")).replace("\n", "<br/>")
     return Paragraph(safe, style)
+
+
+def _build_proposal_sections(
+    customer: dict[str, Any],
+    dm_draft: dict[str, Any],
+    fx_snapshot: dict[str, Any],
+    settings: dict[str, Any],
+    issue_date: date | None = None,
+) -> dict[str, Any]:
+    """Assemble clean customer-facing proposal copy separated from DM marketing headers/footers."""
+    today = issue_date or datetime.now(KST).date()
+    valid_until = today + timedelta(days=7)
+    doc_no = f"QT-{today.strftime('%Y%m%d')}-{customer.get('customer_id', 'C00')}"
+
+    company_name = str(settings.get("company_name") or "Sales DM Copilot")
+    company_intro = str(settings.get("company_intro") or "")
+    industry = str(customer.get("industry") or "기업")
+    main_products = str(customer.get("main_products") or "").strip()
+    needs_memo = str(customer.get("needs_memo") or "").strip()
+    custom_note = str(dm_draft.get("custom_note_used") or customer.get("custom_note") or "").strip()
+    rate_krw = float(fx_snapshot.get("rate_krw") or 1470.0)
+
+    summary_lines: list[str] = []
+    if company_intro:
+        summary_lines.append(company_intro)
+
+    if customer.get("customer_type") == "매출 고객":
+        focus_txt = f"'{main_products}'" if main_products else "당사 주요 제품·서비스"
+        summary_lines.append(
+            f"기존 거래 이력 및 {industry} 현장 운영 환경을 고려하여 {focus_txt} 중심의 공식 공급 제안서를 제출합니다."
+        )
+    else:
+        summary_lines.append(
+            f"{industry} 분야 고객사의 도입 검토에 맞춰 표준 공급 단가 및 초기 도입 지원 조건을 정리하여 제안드립니다."
+        )
+
+    if needs_memo:
+        summary_lines.append(f"• 고객 요청·검토 사항: {needs_memo}")
+    if custom_note:
+        summary_lines.append(f"• 맞춤형 제안 포인트: {custom_note}")
+
+    benefit_banner = ""
+    if customer.get("customer_type") != "매출 고객" and settings.get("first_order_benefit"):
+        benefit_banner = f"첫 거래 도입 혜택: {settings['first_order_benefit']}"
+
+    fx_footnote = (
+        f"적용 환율: 1 USD = {rate_krw:,.2f}원 ({fx_snapshot.get('fixed_at_kst', '')} · "
+        f"{fx_snapshot.get('source', '')}) | 본 단가는 VAT 별도이며, 기준환율 고시일 기준 유효기간 내 적용됩니다."
+    )
+
+    rep_name = str(customer.get("rep_name") or "영업담당자")
+    rep_email = str(customer.get("rep_email") or "")
+    contact_info = str(settings.get("contact_info") or "")
+    terms_lines = [
+        f"1. 견적 유효기간: 발행일({today.isoformat()})로부터 7일간 ({valid_until.isoformat()}까지)",
+        "2. 납품 및 설치·교육 일정: 발주 확정 후 고객사 일정에 맞춰 담당 매니저가 별도 조율합니다.",
+        f"3. 담당 및 문의: {rep_name} ({rep_email}) | 대표 연락처 {contact_info}".strip(),
+    ]
+
+    return {
+        "doc_no": doc_no,
+        "issue_date": today.isoformat(),
+        "valid_until": valid_until.isoformat(),
+        "header_title": f"{company_name} · B2B 공식 견적 및 맞춤 제안서",
+        "header_meta": (
+            f"문서번호: {doc_no}  |  발행일: {today.isoformat()}  |  "
+            f"유효기간: {valid_until.isoformat()}까지  |  적용환율: 1 USD = {rate_krw:,.2f}원"
+        ),
+        "summary_text": "\n".join(summary_lines),
+        "benefit_banner": benefit_banner,
+        "fx_footnote": fx_footnote,
+        "terms_text": "\n".join(terms_lines),
+        "footer_text": f"{company_name} | {contact_info}",
+    }
 
 
 def generate_proposal_pdf(
@@ -78,28 +154,29 @@ def generate_proposal_pdf(
     settings: dict[str, Any],
     output_path: Path | str | None = None,
 ) -> bytes:
-    """Render an executive 1-page A4 proposal PDF with FX-adjusted pricing and DM text."""
+    """Render an executive 1-page A4 official quotation & proposal PDF (free of DM tags or internal margins)."""
     font_reg, font_bold = _register_korean_fonts()
     base_styles = getSampleStyleSheet()
+    sections = _build_proposal_sections(customer, dm_draft, fx_snapshot, settings)
 
     style_title = ParagraphStyle(
-        "SalesDMTitle",
+        "SalesPropTitle",
         parent=base_styles["Normal"],
         fontName=font_bold,
-        fontSize=15,
+        fontSize=14.5,
         leading=20,
         textColor=colors.white,
     )
     style_subtitle = ParagraphStyle(
-        "SalesDMSubtitle",
+        "SalesPropSubtitle",
         parent=base_styles["Normal"],
         fontName=font_reg,
-        fontSize=8.5,
+        fontSize=8.2,
         leading=12,
         textColor=colors.HexColor("#DBEAFE"),
     )
     style_section = ParagraphStyle(
-        "SalesDMSection",
+        "SalesPropSection",
         parent=base_styles["Normal"],
         fontName=font_bold,
         fontSize=10.5,
@@ -108,16 +185,40 @@ def generate_proposal_pdf(
         spaceBefore=6,
         spaceAfter=4,
     )
+    style_label_bold = ParagraphStyle(
+        "SalesPropLabelBold",
+        parent=base_styles["Normal"],
+        fontName=font_bold,
+        fontSize=8.8,
+        leading=12,
+        textColor=colors.HexColor("#0F172A"),
+    )
+    style_th_bold = ParagraphStyle(
+        "SalesPropThBold",
+        parent=base_styles["Normal"],
+        fontName=font_bold,
+        fontSize=8.2,
+        leading=11,
+        textColor=colors.HexColor("#1E3A8A"),
+    )
     style_body = ParagraphStyle(
-        "SalesDMBody",
+        "SalesPropBody",
         parent=base_styles["Normal"],
         fontName=font_reg,
-        fontSize=9,
+        fontSize=8.8,
         leading=13,
         textColor=colors.HexColor("#0F172A"),
     )
+    style_benefit_bold = ParagraphStyle(
+        "SalesPropBenefitBold",
+        parent=base_styles["Normal"],
+        fontName=font_bold,
+        fontSize=8.8,
+        leading=12,
+        textColor=colors.HexColor("#1D4ED8"),
+    )
     style_small = ParagraphStyle(
-        "SalesDMSmall",
+        "SalesPropSmall",
         parent=base_styles["Normal"],
         fontName=font_reg,
         fontSize=8,
@@ -133,23 +234,15 @@ def generate_proposal_pdf(
         rightMargin=15 * mm,
         topMargin=14 * mm,
         bottomMargin=14 * mm,
-        title=f"{customer.get('name', '고객')} 맞춤 제안서",
+        title=f"{customer.get('name', '고객')} 공식 견적 및 맞춤 제안서",
     )
 
     story: list[Any] = []
-    company_name = settings.get("company_name", "Sales DM Copilot")
 
     header_table = Table(
         [
-            [_p(f"{company_name} · B2B 맞춤 견적 및 제안서", style_title)],
-            [
-                _p(
-                    f"유형: {dm_draft.get('dm_type', '')} ({dm_draft.get('template_id', '')})  |  "
-                    f"적용 환율: 1 USD = {float(fx_snapshot.get('rate_krw', 1470)):,.2f}원 "
-                    f"({fx_snapshot.get('fixed_at_kst', '')})",
-                    style_subtitle,
-                )
-            ],
+            [_p(sections["header_title"], style_title)],
+            [_p(sections["header_meta"], style_subtitle)],
         ],
         colWidths=[180 * mm],
     )
@@ -165,20 +258,20 @@ def generate_proposal_pdf(
         )
     )
     story.append(header_table)
-    story.append(Spacer(1, 6))
+    story.append(Spacer(1, 7))
 
     contact_full = f"{customer.get('contact_name', '')} {customer.get('contact_title', '')}".strip() or "-"
     info_data = [
         [
-            _p("<b>수신 거래처</b>", style_body),
+            _p("수신 거래처", style_label_bold),
             _p(f"{customer.get('name', '')} ({customer.get('customer_id', '')})", style_body),
-            _p("<b>업종 / 구분</b>", style_body),
+            _p("업종 / 구분", style_label_bold),
             _p(f"{customer.get('industry', '')} / {customer.get('customer_type', '')}", style_body),
         ],
         [
-            _p("<b>고객 담당자</b>", style_body),
+            _p("고객 담당자", style_label_bold),
             _p(f"{contact_full} ({customer.get('email', '')})", style_body),
-            _p("<b>영업 담당자</b>", style_body),
+            _p("영업 담당자", style_label_bold),
             _p(f"{customer.get('rep_name', '')} ({customer.get('rep_email', '')})", style_body),
         ],
     ]
@@ -198,28 +291,54 @@ def generate_proposal_pdf(
         )
     )
     story.append(info_table)
-    story.append(Spacer(1, 6))
+    story.append(Spacer(1, 7))
 
-    story.append(_p("1. 기준환율 반영 상품 단가표", style_section))
-    fx_banner = Paragraph(
-        escape(
-            f"환율 기준: {fx_snapshot.get('basis_note', '')} | "
-            f"1 USD = {float(fx_snapshot.get('rate_krw', 1470)):,.2f}원 | "
-            f"출처: {fx_snapshot.get('source', '')}"
-        ),
-        style_small,
+    story.append(_p("1. 고객 맞춤형 제안 개요", style_section))
+    overview_box = Table([[_p(sections["summary_text"], style_body)]], colWidths=[180 * mm])
+    overview_box.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ]
+        )
     )
-    story.append(fx_banner)
+    story.append(overview_box)
+
+    if sections["benefit_banner"]:
+        story.append(Spacer(1, 4))
+        benefit_box = Table([[_p(sections["benefit_banner"], style_benefit_bold)]], colWidths=[180 * mm])
+        benefit_box.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EFF6FF")),
+                    ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#93C5FD")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]
+            )
+        )
+        story.append(benefit_box)
+
+    story.append(Spacer(1, 7))
+    story.append(_p("2. 기준환율 반영 공식 공급 단가표 (VAT 별도)", style_section))
+    story.append(_p(sections["fx_footnote"], style_small))
     story.append(Spacer(1, 4))
 
     price_rows_table: list[list[Any]] = [
         [
-            _p("<b>코드</b>", style_small),
-            _p("<b>상품·서비스명</b>", style_small),
-            _p("<b>단위</b>", style_small),
-            _p("<b>기준 구분</b>", style_small),
-            _p("<b>적용 단가(원)</b>", style_small),
-            _p("<b>예상 이익률</b>", style_small),
+            _p("코드", style_th_bold),
+            _p("상품·서비스명", style_th_bold),
+            _p("분류", style_th_bold),
+            _p("단위", style_th_bold),
+            _p("가격 기준", style_th_bold),
+            _p("공급 단가(원)", style_th_bold),
         ]
     ]
     fx_highlight_indices: list[int] = []
@@ -230,26 +349,26 @@ def generate_proposal_pdf(
         price_rows_table.append(
             [
                 _p(row["product_id"], style_small),
-                _p(row["name"], style_small),
+                _p(row["name"], style_body),
+                _p(row.get("category", ""), style_small),
                 _p(row["unit"], style_small),
                 _p(basis_txt, style_small),
-                _p(f"{int(row['applied_price_krw']):,}원", style_small),
-                _p(f"{row['margin_pct']:.1f}%", style_small),
+                _p(f"{int(row['applied_price_krw']):,}원", style_label_bold),
             ]
         )
 
     price_table = Table(
         price_rows_table,
-        colWidths=[16 * mm, 52 * mm, 16 * mm, 38 * mm, 34 * mm, 24 * mm],
+        colWidths=[16 * mm, 54 * mm, 22 * mm, 16 * mm, 38 * mm, 34 * mm],
     )
     table_styles = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EFF6FF")),
         ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
         ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
-        ("ALIGN", (4, 1), (5, -1), "RIGHT"),
+        ("ALIGN", (5, 1), (5, -1), "RIGHT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
     ]
@@ -257,30 +376,25 @@ def generate_proposal_pdf(
         table_styles.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor("#FEFCE8")))
     price_table.setStyle(TableStyle(table_styles))
     story.append(price_table)
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 7))
 
-    story.append(_p("2. 고객 맞춤 안내 메시지 (DM 본문)", style_section))
-    story.append(_p(f"<b>제목:</b> {dm_draft.get('subject', '')}", style_body))
-    story.append(Spacer(1, 4))
-
-    body_box = Table([[_p(dm_draft.get("body", ""), style_body)]], colWidths=[180 * mm])
-    body_box.setStyle(
+    story.append(_p("3. 진행 절차 및 거래 조건", style_section))
+    terms_box = Table([[_p(sections["terms_text"], style_body)]], colWidths=[180 * mm])
+    terms_box.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
                 ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
                 ("LEFTPADDING", (0, 0), (-1, -1), 10),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-                ("TOPPADDING", (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
             ]
         )
     )
-    story.append(body_box)
+    story.append(terms_box)
     story.append(Spacer(1, 8))
-
-    footer_text = f"{company_name} | {settings.get('contact_info', '')}"
-    story.append(_p(footer_text, style_small))
+    story.append(_p(sections["footer_text"], style_small))
 
     doc.build(story)
     pdf_bytes = buffer.getvalue()

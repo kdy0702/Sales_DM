@@ -337,14 +337,25 @@ def send_dm(
 
     pdf_filename = f"proposal_{customer['customer_id']}_{now_kst.strftime('%Y%m%d_%H%M%S')}.pdf"
     pdf_out_path = (Path(data_dir).parent / "outputs" / pdf_filename) if save_pdf else None
-    pdf_bytes = generate_proposal_pdf(
-        customer=customer,
-        dm_draft=dm_draft,
-        pricing_rows=pricing_rows,
-        fx_snapshot=fx_snapshot,
-        settings=settings,
-        output_path=pdf_out_path,
-    )
+    try:
+        pdf_bytes = generate_proposal_pdf(
+            customer=customer,
+            dm_draft=dm_draft,
+            pricing_rows=pricing_rows,
+            fx_snapshot=fx_snapshot,
+            settings=settings,
+            output_path=pdf_out_path,
+        )
+    except OSError:
+        pdf_out_path = None
+        pdf_bytes = generate_proposal_pdf(
+            customer=customer,
+            dm_draft=dm_draft,
+            pricing_rows=pricing_rows,
+            fx_snapshot=fx_snapshot,
+            settings=settings,
+            output_path=None,
+        )
 
     try:
         sent_real, channel_note = _send_via_smtp_if_configured(
@@ -374,6 +385,7 @@ def send_dm(
         "sent_real_email": sent_real,
         "blocking_reasons": [],
         "elapsed_seconds": round(float(elapsed_seconds or 0.0), 3),
+        "pdf_filename": pdf_filename,
         "pdf_path": str(pdf_out_path) if pdf_out_path else "",
     }
     updated_logs = append_dm_log(entry, data_dir=data_dir)
@@ -382,6 +394,9 @@ def send_dm(
         "validation": validation,
         "log_entry": entry,
         "pdf_bytes": pdf_bytes,
+        "pdf_filename": pdf_filename,
+        "mail_subject": dm_draft["subject"],
+        "mail_body": dm_draft["body"],
         "dm_logs": updated_logs,
     }
 

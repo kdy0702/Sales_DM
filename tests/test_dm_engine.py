@@ -9,7 +9,7 @@ from pathlib import Path
 from src.db import DEFAULT_DATA_DIR, load_all_data
 from src.dm_engine import build_dm_draft, run_kpi2_audit, send_dm, validate_dm_eligibility
 from src.fx_engine import calculate_product_pricing
-from src.pdf_generator import generate_proposal_pdf
+from src.pdf_generator import _build_proposal_sections, generate_proposal_pdf
 
 REF_DATE = date(2026, 12, 16)
 FX_SNAPSHOT = {
@@ -89,6 +89,16 @@ def test_pdf_generation_and_send_dm_logging(tmp_path: Path) -> None:
     pdf_bytes = generate_proposal_pdf(c02, draft, pricing, {**FX_SNAPSHOT, "rate_krw": 1550.0}, db["settings"])
     assert pdf_bytes.startswith(b"%PDF-")
     assert len(pdf_bytes) > 5000
+
+    sections = _build_proposal_sections(c02, draft, {**FX_SNAPSHOT, "rate_krw": 1550.0}, db["settings"], issue_date=REF_DATE)
+    joined_sections = "\n".join(str(v) for v in sections.values())
+    for forbidden in ("<b>", "</b>", "(광고)", "수신거부", "예상 이익률", "맞춤 DM"):
+        assert forbidden not in joined_sections
+
+    c06 = db["customer_map"]["C06"]
+    d06 = build_dm_draft(c06, pricing, FX_SNAPSHOT, db["templates"], db["settings"])
+    sec06 = _build_proposal_sections(c06, d06, FX_SNAPSHOT, db["settings"], issue_date=REF_DATE)
+    assert "첫 거래" in sec06["benefit_banner"]
 
     res = send_dm(
         customer=c02,
