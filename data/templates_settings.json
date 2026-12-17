@@ -36,7 +36,7 @@
     "first_order_benefit": "(예시) 첫 거래 시 설치·교육 1회 무료",
     "unsubscribe_notice": "(예시) 더 이상 받지 않으시려면 이 메일에 '수신거부'라고 회신해 주세요.",
     "daily_dm_limit": 90,
-    "test_mode": true,
+    "test_mode": false,
     "test_recipient": "salesdm.demo.2026@gmail.com",
     "dc_warning_threshold_pct": 30.0,
     "default_markup_pct": 20.0,

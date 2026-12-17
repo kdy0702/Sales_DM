@@ -57,7 +57,10 @@ st.markdown(
         padding-top: 3.6rem !important;
         padding-left: 1.8rem !important;
         padding-right: 1.8rem !important;
-        padding-bottom: 1.5rem !important;
+        padding-bottom: 4.5rem !important;
+    }
+    [data-testid="stPopoverBody"] hr {
+        margin: 0.45rem 0 !important;
     }
     .app-title {
         font-size: 1.75rem;
@@ -108,9 +111,9 @@ st.markdown(
     }
     .fx-stat-val-row {
         display: flex;
-        flex-wrap: wrap;
-        align-items: baseline;
-        gap: 0.35rem 0.5rem;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.28rem;
     }
     .fx-stat-val {
         font-size: 1.12rem;
@@ -152,6 +155,9 @@ st.markdown(
         margin-top: 0.18rem;
         line-height: 1.35;
     }
+    .fx-source-nowrap {
+        white-space: nowrap;
+    }
     .fx-tip-row {
         margin-top: 0.55rem;
         padding: 0.45rem 0.75rem;
@@ -175,6 +181,11 @@ st.markdown(
         padding: 0.65rem 0.9rem;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         min-width: 0;
+    }
+    .kpi-card-metric {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
     }
     .kpi-label { font-size: 0.76rem; color: #64748B; margin-bottom: 0.15rem; }
     .kpi-val { font-size: 1.3rem; font-weight: 700; color: #0F172A; line-height: 1.25; overflow-wrap: anywhere; }
@@ -227,6 +238,7 @@ st.markdown(
         font-size: 0.83rem;
         color: #1E293B;
         line-height: 1.65;
+        min-height: 205px;
         word-break: keep-all;
         overflow-wrap: anywhere;
     }
@@ -249,6 +261,10 @@ st.markdown(
         padding: 0.04rem 0.4rem;
         font-size: 0.77rem;
         font-weight: 500;
+    }
+    .info-email-badge {
+        font-size: 0.74rem;
+        word-break: break-all;
     }
     .guard-pass {
         background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534;
@@ -366,7 +382,7 @@ st.markdown(
             padding-top: 3.4rem !important;
             padding-left: 0.75rem !important;
             padding-right: 0.75rem !important;
-            padding-bottom: 1.25rem !important;
+            padding-bottom: 4.5rem !important;
         }
         .app-title {
             font-size: 1.38rem;
@@ -419,7 +435,19 @@ st.markdown(
             font-size: 0.67rem;
         }
         .fx-prod-row {
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 0.14rem;
+            padding: 0.28rem 0.48rem;
             font-size: 0.78rem;
+        }
+        .fx-prod-name {
+            white-space: normal;
+            overflow: visible;
+            text-overflow: clip;
+        }
+        .info-card {
+            min-height: auto;
         }
         button[kind="primary"], button[kind="secondary"], [data-testid="stPopover"] button {
             min-height: 44px !important;
@@ -547,7 +575,7 @@ def main() -> None:
             if st.button("🔄 09:00 기준 환율 새로고침", use_container_width=True):
                 st.session_state["fx_force_refresh"] = True
 
-            sim_enabled = st.toggle("시연용 환율 변동 시뮬레이션", value=False)
+            sim_enabled = st.toggle("환율 변동 시뮬레이션", value=False)
             sim_rate = None
             if sim_enabled:
                 sim_rate = st.slider(
@@ -559,7 +587,7 @@ def main() -> None:
                 )
 
             st.divider()
-            test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", True)))
+            test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", False)))
             default_test_email = get_api_key("TEST_RECIPIENT") or str(
                 settings.get("test_recipient") or "test@example.com"
             )
@@ -576,7 +604,7 @@ def main() -> None:
                 st.caption("메일 발송: 시뮬레이션 모드 (Secrets에 SMTP 설정 시 실발송)")
 
             st.divider()
-            force_offline = st.checkbox("오프라인 결정론 모드 강제", value=False)
+            force_offline = st.checkbox("AI 미연결 (기본 템플릿) 모드", value=False)
             ai_live = is_nvidia_configured() and not force_offline
             st.caption("AI 엔진: " + ("NVIDIA NIM Live 연결" if ai_live else "오프라인 결정론 폴백"))
 
@@ -691,7 +719,7 @@ def main() -> None:
         f'<span class="fx-stat-val">{rate_val:,.2f}원</span>'
         f'{today_badge}'
         f'</div>'
-        f'<div class="fx-stat-meta">{html.escape(str(fx_snapshot["basis_note"]))} · {html.escape(str(fx_snapshot["fixed_at_kst"]))} · {html.escape(str(fx_snapshot["source"]))}</div>'
+        f'<div class="fx-stat-meta">{html.escape(str(fx_snapshot["basis_note"]))} · {html.escape(str(fx_snapshot["fixed_at_kst"]))} · <span class="fx-source-nowrap">{html.escape(str(fx_snapshot["source"]))}</span></div>'
         f'</div>'
         f'</div>'
         f'<div class="fx-tip-row">💡 <b>영업 포인트:</b> {html.escape(str(trend.get("sales_tip", "")))}</div>'
@@ -701,11 +729,12 @@ def main() -> None:
     if fx_snapshot.get("warning"):
         st.warning(fx_snapshot["warning"])
 
-    mode_sub_txt = "테스트 모드 ON" if test_mode else "실발송 모드"
+    remaining_limit = max(0, daily_limit - today_sent)
+    mode_sub_txt = f"일일 한도 잔여 {remaining_limit}건"
     fx_prod_items: list[str] = []
     for r in fx_rows:
         diff_krw = int(r["price_diff_krw"])
-        diff_note = f"기준대비 {diff_krw:+,}원" if diff_krw != 0 else "기준동일"
+        diff_note = f"{diff_krw:+,}원" if diff_krw != 0 else "기준동일"
         fx_prod_items.append(
             f'<div class="fx-prod-row">'
             f'<span class="fx-prod-name"><b>{html.escape(str(r["product_id"]))}</b> {html.escape(str(r["name"]))} '
@@ -717,13 +746,13 @@ def main() -> None:
     fx_prod_rows_html = "".join(fx_prod_items)
     st.markdown(
         f'<div class="kpi-grid">'
-        f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송</div>'
+        f'<div class="kpi-card kpi-card-metric"><div class="kpi-label">오늘 DM 발송</div>'
         f'<div class="kpi-val">{today_sent} / {daily_limit}건</div>'
         f'<div class="kpi-sub">{mode_sub_txt}</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
+        f'<div class="kpi-card kpi-card-metric"><div class="kpi-label">발송 가능 고객</div>'
         f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
         f'<div class="kpi-sub">발송 제한 {blocked_count}곳</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">환율 연동 품목 실시간 단가 ({len(fx_rows)}종 · 1 USD = {rate_val:,.2f}원)</div>'
+        f'<div class="kpi-card"><div class="kpi-label">환율 연동 품목 실시간 단가 ({len(fx_rows)}종 · 기준환율 {baseline_fx:,.0f}원 대비)</div>'
         f'<div class="fx-prod-list">{fx_prod_rows_html}</div></div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -787,31 +816,43 @@ def main() -> None:
                     f'<b>구분 · 유형</b>: <span class="info-badge-slate">{html.escape(customer["customer_type"])}</span> '
                     f'→ <b>{html.escape(base_draft["dm_type"])}</b> <span class="info-badge-slate">{html.escape(base_draft["template_id"])}</span><br/>'
                     f'<b>담당</b>: {html.escape(customer["rep_name"])} / 고객 {html.escape(contact_txt)}<br/>'
-                    f'<b>이메일</b>: <span class="info-badge-slate">{html.escape(customer.get("email") or "-")}</span><br/>'
+                    f'<b>이메일</b>: <span class="info-badge-slate info-email-badge">{html.escape(customer.get("email") or "-")}</span><br/>'
                     f'<b>누적매출</b>: {customer["total_sales"]:,}원 ({customer["sale_count"]}건) · 최근 {html.escape(customer["last_sale_date"] or "없음")}<br/>'
                     f'<b>니즈·메모</b>: {html.escape(customer.get("needs_memo") or "등록된 메모 없음")}'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
 
-            # Pricing Table + Margin Defense Banner
+            # Pricing Table
             st.markdown("##### 💱 2. 기준환율 자동 반영 단가표")
+            diff_col = f"{baseline_fx:,.0f}원 대비"
             price_df = pd.DataFrame(
                 [
                     {
                         "코드": r["product_id"],
                         "상품명": r["name"],
-                        "판매단가": f"{r['applied_price_krw']:,}원",
+                        "판매가": f"{r['applied_price_krw']:,}원",
                         "단위": r["unit"],
-                        "원가기준": f"USD ${r['cost_usd']:.0f}" if r["is_fx_linked"] else "원화고정",
+                        "원가기준": f"${r['cost_usd']:.0f}" if r["is_fx_linked"] else "원화고정",
                         "단위원가": f"{r['unit_cost_krw']:,}원",
-                        "기준대비": f"{r['price_diff_krw']:+,}원" if r["is_fx_linked"] else "-",
+                        diff_col: f"{r['price_diff_krw']:+,}원" if r["is_fx_linked"] else "-",
                         "이익률": f"{r['margin_pct']:.1f}%",
                     }
                     for r in pricing_rows
                 ]
             )
-            st.dataframe(price_df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                price_df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "코드": st.column_config.TextColumn(width="small"),
+                    "단위": st.column_config.TextColumn(width="small"),
+                    "원가기준": st.column_config.TextColumn(width="small"),
+                    diff_col: st.column_config.TextColumn(width="small"),
+                    "이익률": st.column_config.TextColumn(width="small"),
+                },
+            )
 
             # DM Draft Editor + Template Selector + AI Refine
             draft_head_l, draft_head_r = st.columns([1.5, 1.0])
@@ -854,7 +895,7 @@ def main() -> None:
             body_key = f"dm_body_{selected_cid}_{selected_tpl_id}_{fx_key_part}_{note_ver}"
 
             edited_subject = st.text_input("DM 제목", value=base_draft["subject"], key=subject_key)
-            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=195, key=body_key)
+            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=265, key=body_key)
 
             final_draft = {
                 **base_draft,
@@ -1015,7 +1056,8 @@ def main() -> None:
                 if st.button(label, key=f"quick_q_{idx}", use_container_width=True):
                     _run_chat_query(q_full, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
 
-        chat_box = st.container(height=420, border=True)
+        chat_box_height = 420 if st.session_state["chat_history"] else 255
+        chat_box = st.container(height=chat_box_height, border=True)
         with chat_box:
             if not st.session_state["chat_history"]:
                 st.markdown(
@@ -1039,7 +1081,7 @@ def main() -> None:
                             unsafe_allow_html=True,
                         )
 
-        user_prompt = st.chat_input("거래처·매출·환율·DM 발송 여부를 질문하세요...")
+        user_prompt = st.chat_input("거래처·매출·환율·발송 여부 질문...")
         if user_prompt:
             _run_chat_query(user_prompt, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
 
