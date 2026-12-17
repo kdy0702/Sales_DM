@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import sys
 import time
@@ -37,106 +38,182 @@ st.set_page_config(
     page_title="Sales DM Copilot",
     page_icon="📨",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.15rem; padding-bottom: 1.5rem; }
+    html, body, [data-testid="stAppViewContainer"] {
+        overflow-x: hidden;
+    }
+    .block-container {
+        max-width: 100% !important;
+        padding-top: 1.0rem !important;
+        padding-left: 1.8rem !important;
+        padding-right: 1.8rem !important;
+        padding-bottom: 1.5rem !important;
+    }
+    .app-title {
+        font-size: 1.75rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.02em;
+        margin: 0;
+        line-height: 1.2;
+    }
     .fx-banner {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem 0.75rem;
+        align-items: center;
         background: #EFF6FF;
         border: 1px solid #BFDBFE;
         border-radius: 10px;
-        padding: 0.65rem 1rem;
+        padding: 0.55rem 0.95rem;
         color: #1E3A8A;
-        font-size: 0.92rem;
-        margin-bottom: 0.8rem;
+        font-size: 0.88rem;
+        margin-top: 0.45rem;
+        margin-bottom: 0.7rem;
+        word-break: keep-all;
     }
     .fx-banner-sim {
         background: #FEFCE8;
         border: 1px solid #FDE047;
         color: #854D0E;
     }
+    .fx-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+    .fx-chip-sub {
+        font-size: 0.82rem;
+        opacity: 0.92;
+    }
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.75rem;
+        margin-bottom: 0.35rem;
+    }
     .kpi-card {
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
         border-radius: 10px;
-        padding: 0.75rem 1rem;
+        padding: 0.65rem 0.9rem;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        min-width: 0;
     }
-    .kpi-label { font-size: 0.78rem; color: #64748B; margin-bottom: 0.2rem; }
-    .kpi-val { font-size: 1.35rem; font-weight: 700; color: #0F172A; }
-    .kpi-sub { font-size: 0.76rem; color: #1D4ED8; margin-top: 0.15rem; }
+    .kpi-label { font-size: 0.76rem; color: #64748B; margin-bottom: 0.15rem; }
+    .kpi-val { font-size: 1.3rem; font-weight: 700; color: #0F172A; line-height: 1.25; overflow-wrap: anywhere; }
+    .kpi-sub { font-size: 0.75rem; color: #1D4ED8; margin-top: 0.12rem; }
+    .info-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 0.7rem 0.85rem;
+        font-size: 0.83rem;
+        color: #1E293B;
+        line-height: 1.65;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+    }
+    .info-badge {
+        display: inline-block;
+        background: #EFF6FF;
+        border: 1px solid #BFDBFE;
+        color: #1E40AF;
+        border-radius: 6px;
+        padding: 0.04rem 0.4rem;
+        font-size: 0.77rem;
+        font-weight: 600;
+    }
+    .info-badge-slate {
+        display: inline-block;
+        background: #F1F5F9;
+        border: 1px solid #CBD5E1;
+        color: #334155;
+        border-radius: 6px;
+        padding: 0.04rem 0.4rem;
+        font-size: 0.77rem;
+        font-weight: 500;
+    }
     .guard-pass {
         background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534;
-        padding: 0.38rem 0.65rem; border-radius: 7px; font-size: 0.83rem; margin-bottom: 0.35rem;
+        padding: 0.28rem 0.55rem; border-radius: 6px; font-size: 0.80rem; margin-bottom: 0.28rem;
+        line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
     }
     .guard-fail {
         background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;
-        padding: 0.38rem 0.65rem; border-radius: 7px; font-size: 0.83rem; margin-bottom: 0.35rem;
+        padding: 0.28rem 0.55rem; border-radius: 6px; font-size: 0.80rem; margin-bottom: 0.28rem;
+        line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
     }
     .receipt-card {
         background: linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%);
         border: 1.5px solid #34D399;
         border-radius: 10px;
-        padding: 0.85rem 1rem;
-        margin-top: 0.65rem;
-        margin-bottom: 0.65rem;
+        padding: 0.75rem 0.95rem;
+        margin-top: 0.45rem;
+        margin-bottom: 0.55rem;
         color: #064E3B;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
     }
     .receipt-title {
-        font-size: 0.96rem;
+        font-size: 0.93rem;
         font-weight: 700;
-        margin-bottom: 0.35rem;
+        margin-bottom: 0.3rem;
         color: #065F46;
     }
     .receipt-meta {
-        font-size: 0.84rem;
+        font-size: 0.82rem;
         line-height: 1.5;
     }
-    .mailto-btn {
+    a.mailto-btn, a.mailto-btn:link, a.mailto-btn:visited {
         display: inline-block;
-        margin-top: 0.55rem;
+        margin-top: 0.45rem;
         background: #0F172A;
         color: #FFFFFF !important;
-        text-decoration: none;
-        padding: 0.42rem 0.85rem;
+        text-decoration: none !important;
+        padding: 0.4rem 0.85rem;
         border-radius: 7px;
-        font-size: 0.82rem;
+        font-size: 0.81rem;
         font-weight: 600;
     }
-    .mailto-btn:hover { background: #1E293B; }
+    a.mailto-btn:hover { background: #1E293B; text-decoration: none !important; }
     .chat-hero {
         background: linear-gradient(135deg, #1E3A8A 0%, #1D4ED8 100%);
         border-radius: 12px;
-        padding: 0.85rem 1rem;
+        padding: 0.75rem 0.95rem;
         color: #FFFFFF;
-        margin-bottom: 0.6rem;
+        margin-bottom: 0.5rem;
         box-shadow: 0 2px 6px rgba(30, 58, 138, 0.16);
     }
     .chat-hero-title {
-        font-size: 1.05rem;
+        font-size: 1.03rem;
         font-weight: 700;
         white-space: nowrap;
-        margin-bottom: 0.2rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-bottom: 0.15rem;
     }
     .chat-hero-sub {
-        font-size: 0.76rem;
+        font-size: 0.75rem;
         color: #DBEAFE;
     }
     .chat-pill-row {
         display: flex;
         flex-wrap: wrap;
         gap: 0.35rem;
-        margin-bottom: 0.6rem;
+        margin-bottom: 0.5rem;
     }
     .chat-pill {
         background: #F1F5F9;
         border: 1px solid #CBD5E1;
         border-radius: 999px;
-        padding: 0.2rem 0.6rem;
-        font-size: 0.74rem;
+        padding: 0.18rem 0.58rem;
+        font-size: 0.73rem;
         color: #334155;
         font-weight: 500;
     }
@@ -154,10 +231,84 @@ st.markdown(
         background: #F8FAFC;
         border: 1px dashed #CBD5E1;
         border-radius: 10px;
-        padding: 0.85rem 0.95rem;
-        font-size: 0.84rem;
+        padding: 0.8rem 0.9rem;
+        font-size: 0.82rem;
         color: #475569;
         line-height: 1.55;
+        word-break: keep-all;
+    }
+    .chat-cite {
+        margin-top: 0.35rem;
+        padding: 0.22rem 0.5rem;
+        background: #F1F5F9;
+        border-radius: 6px;
+        font-size: 0.72rem;
+        color: #475569;
+        line-height: 1.35;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+    }
+
+    /* Mobile Optimization: Galaxy S / Fold Outer & iPhone Pro / Pro Max (360px - 768px) */
+    @media (max-width: 768px) {
+        .block-container {
+            padding-top: 0.7rem !important;
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+            padding-bottom: 1.25rem !important;
+        }
+        .app-title {
+            font-size: 1.38rem;
+        }
+        .fx-banner {
+            padding: 0.5rem 0.75rem;
+            font-size: 0.82rem;
+            gap: 0.2rem 0.6rem;
+        }
+        .fx-chip-sub {
+            font-size: 0.75rem;
+        }
+        .kpi-grid {
+            gap: 0.4rem;
+        }
+        .kpi-card {
+            padding: 0.5rem 0.55rem;
+            border-radius: 8px;
+        }
+        .kpi-label {
+            font-size: 0.68rem;
+        }
+        .kpi-val {
+            font-size: 0.98rem;
+        }
+        .kpi-sub {
+            font-size: 0.65rem;
+        }
+        button[kind="primary"], button[kind="secondary"], [data-testid="stPopover"] button {
+            min-height: 44px !important;
+            border-radius: 9px !important;
+        }
+        input, textarea, select {
+            font-size: 16px !important;
+        }
+        a.mailto-btn, a.mailto-btn:link, a.mailto-btn:visited {
+            display: block;
+            text-align: center;
+            width: 100%;
+            padding: 0.6rem 0.85rem;
+        }
+        .chat-hero {
+            padding: 0.65rem 0.8rem;
+        }
+    }
+
+    @media (max-width: 370px) {
+        .kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .kpi-grid .kpi-card:last-child {
+            grid-column: span 2;
+        }
     }
     </style>
     """,
@@ -186,6 +337,25 @@ def _init_session_state() -> None:
 def _customer_option_label(cust: dict[str, Any], eligible: bool) -> str:
     badge = "발송 가능" if eligible else "🚫 차단"
     return f"{cust['customer_id']} · {cust['name']} [{cust['customer_type']} / {badge}]"
+
+
+def _format_dm_logs_df(dm_logs: list[dict[str, Any]]) -> pd.DataFrame:
+    rows = []
+    for entry in reversed(dm_logs):
+        rows.append(
+            {
+                "발송시각": entry.get("timestamp_kst", ""),
+                "거래처명": f"{entry.get('customer_id', '')} {entry.get('customer_name', '')}".strip(),
+                "DM 유형": entry.get("dm_type", ""),
+                "수신 주소": entry.get("recipient", ""),
+                "적용 환율": f"{float(entry.get('fx_rate_krw') or 0):,.2f}원",
+                "P03 단가": f"{int(entry.get('p03_applied_price_krw') or 0):,}원",
+                "상태": entry.get("status", ""),
+                "처리시간": f"{float(entry.get('elapsed_seconds') or 0):.1f}초",
+                "발송 채널": entry.get("delivery_channel", ""),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def _run_chat_query(
@@ -240,45 +410,47 @@ def main() -> None:
     dm_logs = st.session_state["session_dm_logs"]
     ref_date = datetime.now(KST).date()
 
-    # --- Minimal Sidebar ---
-    with st.sidebar:
-        st.subheader("⚙️ 운영 제어")
-        if st.button("🔄 09:00 기준 환율 새로고침", use_container_width=True):
-            st.session_state["fx_force_refresh"] = True
+    # --- Top Header + Compact Controls Popover (keeps sidebar collapsed for full width) ---
+    head_l, head_r = st.columns([4.2, 1.2], gap="small")
+    with head_l:
+        st.markdown('<div class="app-title">📨 Sales DM Copilot</div>', unsafe_allow_html=True)
+    with head_r:
+        with st.popover("⚙️ 환율 · 발송 설정", use_container_width=True):
+            if st.button("🔄 09:00 기준 환율 새로고침", use_container_width=True):
+                st.session_state["fx_force_refresh"] = True
 
-        sim_enabled = st.toggle("시연용 환율 변동 시뮬레이션", value=False)
-        sim_rate = None
-        if sim_enabled:
-            sim_rate = st.slider(
-                "시뮬레이션 USD/KRW 환율 (원)",
-                min_value=1300,
-                max_value=1650,
-                value=1550,
-                step=10,
+            sim_enabled = st.toggle("시연용 환율 변동 시뮬레이션", value=False)
+            sim_rate = None
+            if sim_enabled:
+                sim_rate = st.slider(
+                    "시뮬레이션 USD/KRW 환율 (원)",
+                    min_value=1300,
+                    max_value=1650,
+                    value=1550,
+                    step=10,
+                )
+
+            st.divider()
+            test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", True)))
+            default_test_email = get_api_key("TEST_RECIPIENT") or str(
+                settings.get("test_recipient") or "test@example.com"
             )
+            test_recipient_input = default_test_email
+            if test_mode:
+                test_recipient_input = st.text_input("테스트 수신 이메일", value=default_test_email)
+            else:
+                st.warning("실제 고객 이메일 주소로 발송됩니다.")
 
-        st.divider()
-        test_mode = st.toggle("테스트 모드 (안전 발송)", value=bool(settings.get("test_mode", True)))
-        default_test_email = get_api_key("TEST_RECIPIENT") or str(settings.get("test_recipient") or "test@example.com")
-        test_recipient_input = default_test_email
-        if test_mode:
-            test_recipient_input = st.text_input("테스트 수신 이메일", value=default_test_email)
-        else:
-            st.warning("실제 고객 이메일 주소가 발송 대상으로 지정됩니다.")
+            smtp_ready = is_smtp_configured()
+            if smtp_ready:
+                st.success("메일 발송: SMTP 실발송 연결됨")
+            else:
+                st.caption("메일 발송: 시뮬레이션 모드 (Secrets에 SMTP 설정 시 실발송)")
 
-        smtp_ready = is_smtp_configured()
-        if smtp_ready:
-            st.success("메일 발송: SMTP 실발송 연결됨")
-        else:
-            st.caption("메일 발송: 시뮬레이션 모드 (Secrets에 SMTP 설정 시 실발송)")
-
-        st.divider()
-        force_offline = st.checkbox("오프라인 결정론 모드 강제", value=False)
-        ai_live = is_nvidia_configured() and not force_offline
-        if ai_live:
-            st.success("AI 엔진: NVIDIA NIM Live 연결")
-        else:
-            st.info("AI 엔진: 오프라인 결정론 폴백 (키 불필요)")
+            st.divider()
+            force_offline = st.checkbox("오프라인 결정론 모드 강제", value=False)
+            ai_live = is_nvidia_configured() and not force_offline
+            st.caption("AI 엔진: " + ("NVIDIA NIM Live 연결" if ai_live else "오프라인 결정론 폴백"))
 
     # --- FX & Pricing Calculation ---
     fx_snapshot = get_daily_fx_rate(
@@ -317,50 +489,40 @@ def main() -> None:
     blocked_count = len(customers) - eligible_count
     p03_top = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
 
-    # --- Top Header & Operational Summary Cards ---
-    st.title("📨 Sales DM Copilot")
-    st.caption("고객 선택 → 09:00 KST 환율 자동 반영 → 5중 가드레일 검증 → 원클릭 DM 발송 & Sales DB AI 어시스턴트")
-
     banner_cls = "fx-banner fx-banner-sim" if fx_snapshot["status"] == "simulated" else "fx-banner"
     st.markdown(
         f'<div class="{banner_cls}">'
-        f'<b>💱 적용 환율: 1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</b> &nbsp;|&nbsp; '
-        f'{fx_snapshot["basis_note"]} &nbsp;|&nbsp; 기준시각: {fx_snapshot["fixed_at_kst"]} &nbsp;|&nbsp; '
-        f'출처: {fx_snapshot["source"]}'
+        f'<span class="fx-chip"><b>💱 적용 환율: 1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</b></span>'
+        f'<span class="fx-chip fx-chip-sub">· {html.escape(str(fx_snapshot["basis_note"]))}</span>'
+        f'<span class="fx-chip fx-chip-sub">· 기준시각: {html.escape(str(fx_snapshot["fixed_at_kst"]))}</span>'
+        f'<span class="fx-chip fx-chip-sub">· 출처: {html.escape(str(fx_snapshot["source"]))}</span>'
         f'</div>',
         unsafe_allow_html=True,
     )
     if fx_snapshot.get("warning"):
         st.warning(fx_snapshot["warning"])
 
-    k1, k2, k3 = st.columns(3)
-    with k1:
-        st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송</div>'
-            f'<div class="kpi-val">{today_sent} / {daily_limit}건</div>'
-            f'<div class="kpi-sub">{"테스트 모드 ON" if test_mode else "실발송 모드"}</div></div>',
-            unsafe_allow_html=True,
-        )
-    with k2:
-        st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
-            f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
-            f'<div class="kpi-sub">가드레일 차단 {blocked_count}곳</div></div>',
-            unsafe_allow_html=True,
-        )
-    with k3:
-        p03_price_txt = f"{p03_top['applied_price_krw']:,}원" if p03_top else "-"
-        st.markdown(
-            f'<div class="kpi-card"><div class="kpi-label">수입 품목(P03) 적용 단가</div>'
-            f'<div class="kpi-val">{p03_price_txt}</div>'
-            f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원 연동</div></div>',
-            unsafe_allow_html=True,
-        )
+    p03_price_txt = f"{p03_top['applied_price_krw']:,}원" if p03_top else "-"
+    mode_sub_txt = "테스트 모드 ON" if test_mode else "실발송 모드"
+    st.markdown(
+        f'<div class="kpi-grid">'
+        f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송</div>'
+        f'<div class="kpi-val">{today_sent} / {daily_limit}건</div>'
+        f'<div class="kpi-sub">{mode_sub_txt}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
+        f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
+        f'<div class="kpi-sub">가드레일 차단 {blocked_count}곳</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">수입 품목(P03) 단가</div>'
+        f'<div class="kpi-val">{p03_price_txt}</div>'
+        f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</div></div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 
     st.write("")
 
     # --- Main 2-Column Workspace ---
-    col_main, col_chat = st.columns([2.0, 1.05], gap="large")
+    col_main, col_chat = st.columns([1.85, 1.0], gap="medium")
 
     with col_main:
         tab_dm, tab_logs = st.tabs(["🚀 원클릭 DM 발송", "📜 발송 이력"])
@@ -372,7 +534,7 @@ def main() -> None:
                 for c in customers
             }
             selected_cid = st.selectbox(
-                "1. 대상 고객 선택 (드롭다운)",
+                "1. 대상 고객 선택",
                 options=customer_ids,
                 format_func=lambda cid: label_map[cid],
                 key="selected_customer_dropdown",
@@ -395,17 +557,22 @@ def main() -> None:
             )
 
             # Customer Summary + Guardrail Card
-            c_info, c_guard = st.columns([1.05, 1.0], gap="medium")
+            c_info, c_guard = st.columns([1.0, 1.0], gap="medium")
             with c_info:
                 st.markdown("##### 📋 고객 요약")
                 contact_txt = f"{customer.get('contact_name', '')} {customer.get('contact_title', '')}".strip() or "-"
                 st.markdown(
-                    f"- **거래처**: `{customer['customer_id']}` {customer['name']} ({customer['industry']})\n"
-                    f"- **고객구분 / DM유형**: `{customer['customer_type']}` → **{base_draft['dm_type']}** (`{base_draft['template_id']}`)\n"
-                    f"- **영업담당 / 고객담당**: {customer['rep_name']} / {contact_txt}\n"
-                    f"- **이메일**: `{customer.get('email') or '-'}`\n"
-                    f"- **누적매출 / 최근거래**: {customer['total_sales']:,}원 ({customer['sale_count']}건) / {customer['last_sale_date'] or '없음'}\n"
-                    f"- **니즈·메모**: {customer.get('needs_memo') or '등록된 메모 없음'}"
+                    f'<div class="info-card">'
+                    f'<b>거래처</b>: <span class="info-badge">{html.escape(customer["customer_id"])}</span> '
+                    f'{html.escape(customer["name"])} ({html.escape(customer["industry"])})<br/>'
+                    f'<b>구분 · 유형</b>: <span class="info-badge-slate">{html.escape(customer["customer_type"])}</span> '
+                    f'→ <b>{html.escape(base_draft["dm_type"])}</b> <span class="info-badge-slate">{html.escape(base_draft["template_id"])}</span><br/>'
+                    f'<b>담당</b>: {html.escape(customer["rep_name"])} / 고객 {html.escape(contact_txt)}<br/>'
+                    f'<b>이메일</b>: <span class="info-badge-slate">{html.escape(customer.get("email") or "-")}</span><br/>'
+                    f'<b>누적매출</b>: {customer["total_sales"]:,}원 ({customer["sale_count"]}건) · 최근 {html.escape(customer["last_sale_date"] or "없음")}<br/>'
+                    f'<b>니즈·메모</b>: {html.escape(customer.get("needs_memo") or "등록된 메모 없음")}'
+                    f'</div>',
+                    unsafe_allow_html=True,
                 )
 
             # Pricing Table + Margin Defense Banner
@@ -414,13 +581,13 @@ def main() -> None:
                 [
                     {
                         "코드": r["product_id"],
-                        "상품·서비스명": r["name"],
+                        "상품명": r["name"],
+                        "판매단가": f"{r['applied_price_krw']:,}원",
                         "단위": r["unit"],
-                        "원가 구분": f"USD ${r['cost_usd']:.0f}" if r["is_fx_linked"] else "원화 고정",
-                        "적용 단위원가": f"{r['unit_cost_krw']:,}원",
-                        "적용 판매단가": f"{r['applied_price_krw']:,}원",
-                        "기준 대비": f"{r['price_diff_krw']:+,}원" if r["is_fx_linked"] else "-",
-                        "예상 이익률": f"{r['margin_pct']:.1f}%",
+                        "원가기준": f"USD ${r['cost_usd']:.0f}" if r["is_fx_linked"] else "원화고정",
+                        "단위원가": f"{r['unit_cost_krw']:,}원",
+                        "기준대비": f"{r['price_diff_krw']:+,}원" if r["is_fx_linked"] else "-",
+                        "이익률": f"{r['margin_pct']:.1f}%",
                     }
                     for r in pricing_rows
                 ]
@@ -437,11 +604,11 @@ def main() -> None:
                 )
 
             # DM Draft Editor + AI Refine
-            draft_head_l, draft_head_r = st.columns([1.4, 1.0])
+            draft_head_l, draft_head_r = st.columns([1.5, 1.0])
             with draft_head_l:
                 st.markdown("##### ✉️ 3. DM 초안 및 공식 제안서 PDF")
             with draft_head_r:
-                if st.button("✨ AI로 맞춤 문구 다듬기", key=f"ai_refine_{selected_cid}", use_container_width=True):
+                if st.button("✨ AI 맞춤 문구 다듬기", key=f"ai_refine_{selected_cid}", use_container_width=True):
                     ai_res = refine_custom_message(
                         customer=customer,
                         pricing_rows=pricing_rows,
@@ -456,14 +623,17 @@ def main() -> None:
             if selected_cid in st.session_state["ai_note_meta"]:
                 meta = st.session_state["ai_note_meta"][selected_cid]
                 mode_tag = "NVIDIA NIM 생성" if meta["used_live_llm"] else "오프라인 안전 문구"
-                st.caption(f"✨ {mode_tag} · 수치/변수 검증 통과" + (f" ({meta['fallback_reason']})" if meta.get("fallback_reason") else ""))
+                st.caption(
+                    f"✨ {mode_tag} · 수치/변수 검증 통과"
+                    + (f" ({meta['fallback_reason']})" if meta.get("fallback_reason") else "")
+                )
 
             fx_key_part = f"{float(fx_snapshot['rate_krw']):.2f}"
             subject_key = f"dm_subject_{selected_cid}_{fx_key_part}_{note_ver}"
             body_key = f"dm_body_{selected_cid}_{fx_key_part}_{note_ver}"
 
             edited_subject = st.text_input("DM 제목", value=base_draft["subject"], key=subject_key)
-            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=210, key=body_key)
+            edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=195, key=body_key)
 
             final_draft = {
                 **base_draft,
@@ -481,14 +651,41 @@ def main() -> None:
             )
 
             with c_guard:
-                st.markdown("##### 🛡️ 5중 발송 가드레일 (오발송 0%)")
+                st.markdown("##### 🛡️ 5중 발송 가드레일")
                 for chk in validation["checks"]:
                     cls = "guard-pass" if chk["passed"] else "guard-fail"
                     icon = "✅" if chk["passed"] else "🚫"
                     st.markdown(
-                        f'<div class="{cls}">{icon} <b>{chk["label"]}</b>: {chk["detail"]}</div>',
+                        f'<div class="{cls}">{icon} <b>{html.escape(chk["label"])}</b>: {html.escape(chk["detail"])}</div>',
                         unsafe_allow_html=True,
                     )
+
+            # Scoped Dispatch Receipt Card (shown ONLY for the currently selected customer)
+            last_res = st.session_state.get("last_send_result")
+            if last_res and last_res["log_entry"].get("customer_id") == selected_cid:
+                entry = last_res["log_entry"]
+                if last_res["ok"]:
+                    mailto_href = (
+                        f"mailto:{quote(str(entry['recipient']))}"
+                        f"?subject={quote(str(last_res.get('mail_subject', edited_subject)))}"
+                        f"&body={quote(str(last_res.get('mail_body', edited_body)))}"
+                    )
+                    st.markdown(
+                        f'<div class="receipt-card">'
+                        f'<div class="receipt-title">✅ 원클릭 DM 발송 완료 ({html.escape(entry["timestamp_kst"])})</div>'
+                        f'<div class="receipt-meta">'
+                        f'• <b>수신 거래처</b>: {html.escape(entry["customer_name"])} (<code>{html.escape(entry["recipient"])}</code>)<br/>'
+                        f'• <b>발송 채널</b>: {html.escape(entry["delivery_channel"])}<br/>'
+                        f'• <b>적용 환율 / P03 단가</b>: {entry["fx_rate_krw"]:,.2f}원 / {entry["p03_applied_price_krw"]:,}원<br/>'
+                        f'• <b>첨부 제안서 PDF</b>: <code>{html.escape(entry.get("pdf_filename", ""))}</code> &nbsp;|&nbsp; '
+                        f'<b>처리 시간</b>: <b>{entry["elapsed_seconds"]:.1f}초</b>'
+                        f'</div>'
+                        f'<a class="mailto-btn" href="{mailto_href}" target="_blank">📧 내 메일 앱에서 바로 열기</a>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.error(f"🚫 발송 차단: {'; '.join(entry.get('blocking_reasons', []))}")
 
             # Action Buttons: Official Proposal PDF Download + One-Click DM Send
             pdf_bytes = generate_proposal_pdf(
@@ -501,7 +698,7 @@ def main() -> None:
             btn_pdf, btn_send = st.columns(2)
             with btn_pdf:
                 st.download_button(
-                    label="📄 공식 견적·제안서 PDF 다운로드",
+                    label="📄 제안서 PDF 다운로드",
                     data=pdf_bytes,
                     file_name=f"proposal_{selected_cid}_{ref_date.isoformat()}.pdf",
                     mime="application/pdf",
@@ -509,7 +706,7 @@ def main() -> None:
                 )
             with btn_send:
                 if st.button(
-                    "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 가드레일 차단됨 (발송 불가)",
+                    "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 가드레일 차단 (발송 불가)",
                     key="btn_one_click_send_dm",
                     type="primary",
                     disabled=not validation["eligible"],
@@ -542,36 +739,10 @@ def main() -> None:
                         st.session_state["pending_toast"] = "가드레일에 의해 발송이 차단되었습니다."
                     st.rerun()
 
-            if st.session_state["last_send_result"]:
-                last_res = st.session_state["last_send_result"]
-                entry = last_res["log_entry"]
-                if last_res["ok"]:
-                    mailto_href = (
-                        f"mailto:{quote(str(entry['recipient']))}"
-                        f"?subject={quote(str(last_res.get('mail_subject', edited_subject)))}"
-                        f"&body={quote(str(last_res.get('mail_body', edited_body)))}"
-                    )
-                    st.markdown(
-                        f'<div class="receipt-card">'
-                        f'<div class="receipt-title">✅ 원클릭 DM 발송 완료 ({entry["timestamp_kst"]})</div>'
-                        f'<div class="receipt-meta">'
-                        f'• <b>수신 거래처</b>: {entry["customer_name"]} (<code>{entry["recipient"]}</code>)<br/>'
-                        f'• <b>발송 채널</b>: {entry["delivery_channel"]}<br/>'
-                        f'• <b>적용 환율 / P03 단가</b>: {entry["fx_rate_krw"]:,.2f}원 / {entry["p03_applied_price_krw"]:,}원<br/>'
-                        f'• <b>첨부 제안서 PDF</b>: <code>{entry.get("pdf_filename", "")}</code> &nbsp;|&nbsp; '
-                        f'<b>처리 시간</b>: <b>{entry["elapsed_seconds"]:.1f}초</b>'
-                        f'</div>'
-                        f'<a class="mailto-btn" href="{mailto_href}" target="_blank">📧 내 메일 앱에서 바로 열기</a>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
-                else:
-                    st.error(f"🚫 발송 차단: {'; '.join(entry.get('blocking_reasons', []))}")
-
         with tab_logs:
-            st.markdown("##### 📜 DM 발송·차단 이력 (`data/dm_logs.json`)")
+            st.markdown("##### 📜 DM 발송·차단 이력")
             if dm_logs:
-                logs_df = pd.DataFrame(list(reversed(dm_logs)))
+                logs_df = _format_dm_logs_df(dm_logs)
                 st.dataframe(logs_df, use_container_width=True, hide_index=True)
                 st.download_button(
                     "📥 발송 이력 JSON 다운로드",
@@ -597,7 +768,7 @@ def main() -> None:
         st.markdown(
             f'<div class="chat-pill-row">'
             f'<span class="{engine_cls}">{engine_txt}</span>'
-            f'<span class="chat-pill">🔗 {customer["customer_id"]} {customer["name"]}</span>'
+            f'<span class="chat-pill">🔗 {html.escape(customer["customer_id"])} {html.escape(customer["name"])}</span>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -623,7 +794,7 @@ def main() -> None:
                 if st.button(label, key=f"quick_q_{idx}", use_container_width=True):
                     _run_chat_query(q_full, db_state, fx_snapshot, pricing_rows, selected_cid, force_offline, ref_date)
 
-        chat_box = st.container(height=430, border=True)
+        chat_box = st.container(height=420, border=True)
         with chat_box:
             if not st.session_state["chat_history"]:
                 st.markdown(
@@ -641,8 +812,11 @@ def main() -> None:
                     st.markdown(msg["content"])
                     if msg["role"] == "assistant" and msg.get("citations"):
                         mode_lbl = "NVIDIA NIM" if msg.get("used_live_llm") else "오프라인 DB 검증"
-                        with st.expander(f"📎 근거 출처 ({mode_lbl})", expanded=False):
-                            st.caption(" · ".join(msg["citations"]))
+                        cite_str = html.escape(" · ".join(msg["citations"]))
+                        st.markdown(
+                            f'<div class="chat-cite">📎 근거 ({mode_lbl}): {cite_str}</div>',
+                            unsafe_allow_html=True,
+                        )
 
         user_prompt = st.chat_input("거래처·매출·환율·DM 발송 여부를 질문하세요...")
         if user_prompt:

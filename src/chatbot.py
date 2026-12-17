@@ -204,13 +204,17 @@ def _build_sales_db_evidence(
     for row in pricing_rows:
         if row["is_fx_linked"]:
             evidence_lines.append(
-                f"- {row['product_id']} {row['name']}: USD ${row['cost_usd']:.0f} → 단위원가 {row['unit_cost_krw']:,}원, "
-                f"적용 판매가 {row['applied_price_krw']:,}원 (기준 1,470원 대비 {row['price_diff_krw']:+,}원, "
-                f"예상 이익률 {row['margin_pct']:.1f}%, 미반영 시 이익률 {row['old_price_margin_pct']:.1f}%)"
+                f"- {row['product_id']} {row['name']} (단위: {row['unit']}): "
+                f"고객 안내용 공식 판매단가 {row['applied_price_krw']:,}원/{row['unit']} | "
+                f"내부 단위원가 {row['unit_cost_krw']:,}원/{row['unit']} (USD ${row['cost_usd']:.0f} × 적용환율) | "
+                f"기준 1,470원 대비 {row['price_diff_krw']:+,}원 | "
+                f"예상 이익률 {row['margin_pct']:.1f}% (미반영 시 {row['old_price_margin_pct']:.1f}%)"
             )
         else:
             evidence_lines.append(
-                f"- {row['product_id']} {row['name']}: 고정 판매가 {row['applied_price_krw']:,}원 (단위원가 {row['unit_cost_krw']:,}원, 이익률 {row['margin_pct']:.1f}%)"
+                f"- {row['product_id']} {row['name']} (단위: {row['unit']}): "
+                f"고객 안내용 공식 판매단가 {row['applied_price_krw']:,}원/{row['unit']} | "
+                f"내부 단위원가 {row['unit_cost_krw']:,}원/{row['unit']} (이익률 {row['margin_pct']:.1f}%)"
             )
 
     evidence_lines.append("\n[DM 발송 자격 현황 (5중 가드레일)]")
@@ -436,7 +440,8 @@ def answer_sales_dm_question(
             "1. 반드시 아래 제공된 Sales DB 실측 데이터와 환율/DM 규정 근거만 사용해 답변하세요.\n"
             "2. DB에 없는 거래처, 매출 숫자, 단가, 동의 날짜를 절대 지어내지 마세요(환각 금지).\n"
             "3. 좁은 사이드 챗봇 창에 표시되므로 큰 마크다운 제목(#, ##, ###)은 쓰지 말고 **굵은 소제목**과 짧은 글머리 기호(-)로 간결하게 정리하세요.\n"
-            "4. 핵심 답변을 첫 1~2문장으로 먼저 제시한 뒤, 필요한 근거 수치를 항목별로 보여주세요."
+            "4. 핵심 답변을 첫 1~2문장으로 먼저 제시한 뒤, 필요한 근거 수치를 항목별로 보여주세요.\n"
+            "5. 단가·가격 질문 시 '고객 안내용 공식 판매단가(예: 223,200원/박스)'와 '내부 단위원가(예: 186,000원/박스)'를 절대 혼동하지 말고, 반드시 판매단가와 정확한 단위(박스·세트·회·월)를 우선 답변하세요."
         )
         user_prompt = (
             f"[Sales DB 실측 데이터 및 규정 근거]\n{evidence_block}\n\n"

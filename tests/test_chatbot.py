@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from src.chatbot import SALES_DM_QUICK_QUESTIONS, answer_sales_dm_question
+from src.chatbot import (
+    SALES_DM_QUICK_QUESTIONS,
+    _build_sales_db_evidence,
+    answer_sales_dm_question,
+)
 from src.db import DEFAULT_DATA_DIR, load_all_data
 from src.dm_ai import refine_custom_message, verify_dm_grounding
 from src.fx_engine import calculate_product_pricing
@@ -50,6 +54,17 @@ def test_quick_questions_and_fx_in_scope() -> None:
     assert fx_res["in_scope"] is True
     assert "1,550" in fx_res["answer"]
     assert "223,200" in fx_res["answer"]
+
+    evidence_text, _, _ = _build_sales_db_evidence(
+        db_state=db,
+        fx_snapshot=FX_SNAPSHOT,
+        pricing_rows=pricing,
+        matched_customers=[],
+        selected_customer_id="C02",
+        reference_date=REF_DATE,
+    )
+    assert "고객 안내용 공식 판매단가 223,200원/박스" in evidence_text
+    assert "내부 단위원가 186,000원/박스" in evidence_text
 
 
 def test_out_of_scope_refusal_and_selected_customer_context() -> None:
