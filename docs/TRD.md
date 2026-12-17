@@ -23,3 +23,13 @@
 5. **`src/app.py` (Streamlit 2단 워크스페이스)**:
    - 좌측 2탭(`원클릭 DM 발송` / `발송 이력 & KPI 검증`) + 우측 상시 도킹 Sales DB AI 챗봇.
    - 위젯 키를 `(customer_id, fx_rate, custom_note_version)`으로 격리하여 고객 전환 시 이전 초안 누수 방지.
+
+## 2. 향후 확장 설계: Google Sheets (`입력_거래처`) 실시간 동기화
+1. **인증 및 보안 (`Service Account` 방식)**:
+   - Google Cloud Service Account JSON 키를 Streamlit Secrets(`st.secrets["gcp_service_account"]`) 또는 `.env`에 보관하고, 시트에는 **읽기 전용(Viewer)** 권한만 부여(발송 이력 역기록 확장 시 해당 탭만 제한적 Editor 부여).
+2. **동기화 어댑터 (`src/sheets_sync.py` 확장 예정)**:
+   - `gspread` 또는 Google Sheets API v4로 `입력_거래처`·`상품_단가` 시트를 읽어 `src/db.py` 스키마(`customer_id`, `email`, `consent`, `consent_date`, `customer_type` 등)로 정규화 및 유효성 검증.
+   - `@st.cache_data(ttl=300)` 5분 TTL 캐시와 수동 `🔄 지금 동기화` 버튼을 병행해 API 호출량 최소화.
+3. **스냅샷 Fallback (`data/customers.json` 안전망)**:
+   - 시트 조회 성공 시 로컬 `data/customers.json`에 atomic rename으로 최신 스냅샷 백업.
+   - API 장애/오프라인 시 경고 배지와 함께 직전 백업된 JSON DB를 그대로 로드해 발송 가드레일·챗봇 기능을 100% 유지.

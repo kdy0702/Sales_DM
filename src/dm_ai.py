@@ -21,6 +21,31 @@ def _extract_allowed_numbers(
         float(fx_snapshot.get("rate_krw") or 1470.0),
         round(float(fx_snapshot.get("rate_krw") or 1470.0)),
     }
+    trend = fx_snapshot.get("trend")
+    if isinstance(trend, dict):
+        allowed.add(3.0)
+        for key in (
+            "current_rate_krw",
+            "prev_day_rate_krw",
+            "avg_3m_rate_krw",
+            "vs_prev_diff_krw",
+            "vs_prev_pct",
+            "vs_avg_diff_krw",
+            "vs_avg_pct",
+        ):
+            val = trend.get(key)
+            if val is not None:
+                allowed.add(abs(float(val)))
+                allowed.add(round(abs(float(val))))
+        for token in _NUMBER_RE.findall(str(trend.get("sales_tip") or "")):
+            try:
+                allowed.add(float(token.replace(",", "")))
+            except ValueError:
+                continue
+    for opt_key in ("prev_day_rate_krw", "avg_3m_rate_krw"):
+        if fx_snapshot.get(opt_key) is not None:
+            allowed.add(float(fx_snapshot[opt_key]))
+            allowed.add(round(float(fx_snapshot[opt_key])))
     for row in pricing_rows:
         allowed.add(float(row["applied_price_krw"]))
         allowed.add(float(row["unit_cost_krw"]))
@@ -95,6 +120,9 @@ def _build_offline_custom_note(
             f"금일 확정 기준환율({rate:,.2f}원)이 반영된 {p03['name']} 단가({int(p03['applied_price_krw']):,}원) 기준으로 "
             "납기 및 견적 조건을 안정적으로 안내해 드립니다."
         )
+    trend = fx_snapshot.get("trend")
+    if isinstance(trend, dict) and trend.get("sales_tip"):
+        parts.append(str(trend["sales_tip"]))
     return " ".join(parts).strip()
 
 
@@ -110,11 +138,24 @@ def refine_custom_message(
     p03 = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
     rate = float(fx_snapshot.get("rate_krw") or 1470.0)
 
+    trend = fx_snapshot.get("trend")
+    trend_lines = ""
+    if isinstance(trend, dict) and trend.get("prev_day_rate_krw") and trend.get("avg_3m_rate_krw"):
+        trend_lines = (
+            f"- 전 영업일 환율: {float(trend['prev_day_rate_krw']):,.2f}원 "
+            f"({trend.get('vs_prev_arrow', '→')} {abs(float(trend.get('vs_prev_diff_krw', 0))):,.2f}원 / "
+            f"{abs(float(trend.get('vs_prev_pct', 0))):.2f}%)\n"
+            f"- 3개월 평균 환율: {float(trend['avg_3m_rate_krw']):,.2f}원 "
+            f"({trend.get('vs_avg_arrow', '→')} {abs(float(trend.get('vs_avg_diff_krw', 0))):,.2f}원 / "
+            f"{abs(float(trend.get('vs_avg_pct', 0))):.2f}%)\n"
+            f"- 환율 영업 포인트: {trend.get('sales_tip', '')}\n"
+        )
+
     if not offline and is_nvidia_configured():
         system_prompt = (
             "당신은 B2B 영업팀의 맞춤형 DM 문구 작성 어시스턴트입니다.\n"
             "규칙:\n"
-            "1. 제공된 고객 정보·니즈 메모·기준환율·단가 수치만 바탕으로 2~3문장의 자연스러운 한국어 맞춤 문구만 출력하세요.\n"
+            "1. 제공된 고객 정보·니즈 메모·기준환율·환율 추세·단가 수치만 바탕으로 2~3문장의 자연스러운 한국어 맞춤 문구만 출력하세요.\n"
             "2. 제공되지 않은 할인율(%), 가격, 일정 숫자를 절대 새로 지어내지 마세요.\n"
             "3. {거래처명} 같은 중괄호 변수를 남기지 마세요. 제목이나 인사말, 수신거부 문구는 빼고 본문 중간에 들어갈 맞춤 문구만 작성하세요."
         )
@@ -126,6 +167,7 @@ def refine_custom_message(
             f"- 고객 니즈·메모: {customer.get('needs_memo') or '없음'}\n"
             f"- 기존 맞춤 문구: {customer.get('custom_note') or '없음'}\n"
             f"- 오늘 기준환율: {rate:,.2f}원 ({fx_snapshot.get('fixed_at_kst')})\n"
+            f"{trend_lines}"
             f"- 수입 부품 세트(P03) 적용가: {int(p03['applied_price_krw']):,}원\n"
             f"- 요청 톤: {tone}"
         )

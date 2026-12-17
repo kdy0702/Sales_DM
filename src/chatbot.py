@@ -201,11 +201,21 @@ def _build_sales_db_evidence(
     eligible_items = [item for item in evals if item["validation"]["eligible"]]
     blocked_items = [item for item in evals if not item["validation"]["eligible"]]
 
+    trend = fx_snapshot.get("trend")
     evidence_lines: list[str] = [
         "[환율 및 단가 현황 (fx_engine)]",
         f"- 적용 환율: 1 USD = {float(fx_snapshot.get('rate_krw') or 1470):,.2f}원 "
         f"({fx_snapshot.get('fixed_at_kst', '')} · {fx_snapshot.get('basis_note', '')} · 출처: {fx_snapshot.get('source', '')})",
     ]
+    if isinstance(trend, dict) and trend.get("prev_day_rate_krw") and trend.get("avg_3m_rate_krw"):
+        evidence_lines.append(
+            f"- 환율 추이 비교: 전 영업일 {float(trend['prev_day_rate_krw']):,.2f}원 대비 "
+            f"{trend.get('vs_prev_arrow', '→')} {abs(float(trend.get('vs_prev_diff_krw', 0))):,.2f}원({float(trend.get('vs_prev_pct', 0)):+.2f}%) · "
+            f"3개월 평균 {float(trend['avg_3m_rate_krw']):,.2f}원 대비 "
+            f"{trend.get('vs_avg_arrow', '→')} {abs(float(trend.get('vs_avg_diff_krw', 0))):,.2f}원({float(trend.get('vs_avg_pct', 0)):+.2f}%)"
+        )
+        if trend.get("sales_tip"):
+            evidence_lines.append(f"- 환율 영업 포인트: {trend['sales_tip']}")
     for row in pricing_rows:
         if row["is_fx_linked"]:
             evidence_lines.append(
@@ -301,9 +311,20 @@ def _build_offline_dm_answer(
 
     if wants_fx:
         rate = float(fx_snapshot.get("rate_krw") or 1470.0)
+        trend = fx_snapshot.get("trend")
+        trend_md = ""
+        if isinstance(trend, dict) and trend.get("prev_day_rate_krw") and trend.get("avg_3m_rate_krw"):
+            trend_md = (
+                f"\n- **전 영업일 대비**: {float(trend['prev_day_rate_krw']):,.2f}원 → "
+                f"**{trend.get('vs_prev_arrow', '→')} {abs(float(trend.get('vs_prev_diff_krw', 0))):,.2f}원 ({float(trend.get('vs_prev_pct', 0)):+.2f}%)**"
+                f"\n- **3개월 평균 대비**: {float(trend['avg_3m_rate_krw']):,.2f}원 → "
+                f"**{trend.get('vs_avg_arrow', '→')} {abs(float(trend.get('vs_avg_diff_krw', 0))):,.2f}원 ({float(trend.get('vs_avg_pct', 0)):+.2f}%)**"
+                f"\n- **영업 포인트**: {trend.get('sales_tip', '')}"
+            )
         sections.append(
             f"\n**1) 기준환율 및 적용 단가**\n"
             f"- 적용 환율: **1 USD = {rate:,.2f}원** ({fx_snapshot.get('fixed_at_kst', '')} · {fx_snapshot.get('basis_note', '')})"
+            f"{trend_md}"
         )
         for row in pricing_rows:
             if row["is_fx_linked"]:

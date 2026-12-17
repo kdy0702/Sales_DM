@@ -4,5 +4,8 @@
   "fixed_at_kst": "2026-12-16 09:00 KST",
   "basis_note": "당일 09:00 KST 확정 기준환율",
   "source": "초기 기준환율 (로컬 스냅샷)",
-  "status": "cached"
+  "status": "cached",
+  "prev_day_rate_krw": 1476.5,
+  "avg_3m_rate_krw": 1455.2,
+  "history_days": 90
 }

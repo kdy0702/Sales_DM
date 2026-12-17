@@ -29,7 +29,11 @@ from src.dm_engine import (
     send_dm,
     validate_dm_eligibility,
 )
-from src.fx_engine import calculate_product_pricing, get_daily_fx_rate
+from src.fx_engine import (
+    calculate_product_pricing,
+    compute_fx_trend_context,
+    get_daily_fx_rate,
+)
 from src.llm_client import get_api_key, is_nvidia_configured
 from src.pdf_generator import generate_proposal_pdf
 
@@ -63,38 +67,104 @@ st.markdown(
         margin: 0;
         line-height: 1.2;
     }
-    .fx-banner {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35rem 0.75rem;
-        align-items: center;
-        background: #EFF6FF;
+    .fx-trend-card {
+        background: #F8FAFC;
         border: 1px solid #BFDBFE;
-        border-radius: 10px;
-        padding: 0.55rem 0.95rem;
-        color: #1E3A8A;
-        font-size: 0.88rem;
+        border-radius: 12px;
+        padding: 0.7rem 0.95rem;
         margin-top: 0.45rem;
-        margin-bottom: 0.7rem;
+        margin-bottom: 0.75rem;
         word-break: keep-all;
     }
-    .fx-banner-sim {
+    .fx-trend-sim {
         background: #FEFCE8;
-        border: 1px solid #FDE047;
-        color: #854D0E;
+        border-color: #FDE047;
     }
-    .fx-chip {
+    .fx-trend-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1.35fr;
+        gap: 0.65rem;
+        align-items: stretch;
+    }
+    .fx-stat-cell {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 9px;
+        padding: 0.5rem 0.75rem;
+        min-width: 0;
+    }
+    .fx-stat-today {
+        background: #EFF6FF;
+        border-color: #93C5FD;
+    }
+    .fx-stat-label {
+        font-size: 0.74rem;
+        color: #64748B;
+        font-weight: 600;
+        margin-bottom: 0.15rem;
+    }
+    .fx-stat-today .fx-stat-label {
+        color: #1E40AF;
+    }
+    .fx-stat-val-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.35rem 0.5rem;
+    }
+    .fx-stat-val {
+        font-size: 1.12rem;
+        font-weight: 800;
+        color: #0F172A;
+        line-height: 1.25;
+    }
+    .fx-stat-today .fx-stat-val {
+        color: #1E3A8A;
+        font-size: 1.22rem;
+    }
+    .fx-delta-pill {
         display: inline-flex;
         align-items: center;
-        gap: 0.25rem;
+        font-size: 0.73rem;
+        font-weight: 700;
+        padding: 0.08rem 0.42rem;
+        border-radius: 999px;
+        white-space: nowrap;
     }
-    .fx-chip-sub {
+    .fx-delta-down {
+        background: #ECFDF5;
+        color: #047857;
+        border: 1px solid #A7F3D0;
+    }
+    .fx-delta-up {
+        background: #FEF2F2;
+        color: #B91C1C;
+        border: 1px solid #FECACA;
+    }
+    .fx-delta-flat {
+        background: #F1F5F9;
+        color: #475569;
+        border: 1px solid #CBD5E1;
+    }
+    .fx-stat-meta {
+        font-size: 0.72rem;
+        color: #475569;
+        margin-top: 0.18rem;
+        line-height: 1.35;
+    }
+    .fx-tip-row {
+        margin-top: 0.55rem;
+        padding: 0.45rem 0.75rem;
+        background: #FFFFFF;
+        border: 1px solid #DBEAFE;
+        border-radius: 8px;
         font-size: 0.82rem;
-        opacity: 0.92;
+        color: #1E293B;
+        line-height: 1.45;
     }
     .kpi-grid {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: 0.85fr 0.85fr 1.55fr;
         gap: 0.75rem;
         margin-bottom: 0.35rem;
     }
@@ -109,6 +179,46 @@ st.markdown(
     .kpi-label { font-size: 0.76rem; color: #64748B; margin-bottom: 0.15rem; }
     .kpi-val { font-size: 1.3rem; font-weight: 700; color: #0F172A; line-height: 1.25; overflow-wrap: anywhere; }
     .kpi-sub { font-size: 0.75rem; color: #1D4ED8; margin-top: 0.12rem; }
+    .fx-prod-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.28rem;
+        margin-top: 0.22rem;
+    }
+    .fx-prod-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.81rem;
+        line-height: 1.35;
+        padding: 0.16rem 0.4rem;
+        border-radius: 6px;
+        background: #F8FAFC;
+        border: 1px solid #F1F5F9;
+    }
+    .fx-prod-name {
+        color: #1E293B;
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .fx-prod-usd {
+        font-size: 0.72rem;
+        color: #64748B;
+        font-weight: 500;
+    }
+    .fx-prod-price {
+        color: #0F172A;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .fx-prod-diff {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #475569;
+    }
     .info-card {
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
@@ -261,29 +371,55 @@ st.markdown(
         .app-title {
             font-size: 1.38rem;
         }
-        .fx-banner {
-            padding: 0.5rem 0.75rem;
-            font-size: 0.82rem;
-            gap: 0.2rem 0.6rem;
+        .fx-trend-card {
+            padding: 0.55rem 0.65rem;
         }
-        .fx-chip-sub {
-            font-size: 0.75rem;
+        .fx-trend-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.45rem;
+        }
+        .fx-stat-today {
+            grid-column: span 2;
+        }
+        .fx-stat-cell {
+            padding: 0.42rem 0.55rem;
+        }
+        .fx-stat-val {
+            font-size: 0.98rem;
+        }
+        .fx-stat-today .fx-stat-val {
+            font-size: 1.08rem;
+        }
+        .fx-delta-pill {
+            font-size: 0.67rem;
+            padding: 0.05rem 0.35rem;
+        }
+        .fx-tip-row {
+            font-size: 0.76rem;
+            padding: 0.4rem 0.55rem;
         }
         .kpi-grid {
-            gap: 0.4rem;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.45rem;
+        }
+        .kpi-grid .kpi-card:last-child {
+            grid-column: span 2;
         }
         .kpi-card {
-            padding: 0.5rem 0.55rem;
+            padding: 0.52rem 0.65rem;
             border-radius: 8px;
         }
         .kpi-label {
-            font-size: 0.68rem;
+            font-size: 0.7rem;
         }
         .kpi-val {
-            font-size: 0.98rem;
+            font-size: 1.02rem;
         }
         .kpi-sub {
-            font-size: 0.65rem;
+            font-size: 0.67rem;
+        }
+        .fx-prod-row {
+            font-size: 0.78rem;
         }
         button[kind="primary"], button[kind="secondary"], [data-testid="stPopover"] button {
             min-height: 44px !important;
@@ -300,15 +436,6 @@ st.markdown(
         }
         .chat-hero {
             padding: 0.65rem 0.8rem;
-        }
-    }
-
-    @media (max-width: 370px) {
-        .kpi-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-        .kpi-grid .kpi-card:last-child {
-            grid-column: span 2;
         }
     }
     </style>
@@ -490,13 +617,84 @@ def main() -> None:
     blocked_count = len(customers) - eligible_count
     fx_rows = [r for r in pricing_rows if r["is_fx_linked"]]
 
-    banner_cls = "fx-banner fx-banner-sim" if fx_snapshot["status"] == "simulated" else "fx-banner"
+    rate_val = float(fx_snapshot["rate_krw"])
+    trend = fx_snapshot.get("trend")
+    if not isinstance(trend, dict):
+        trend = compute_fx_trend_context(
+            rate_val,
+            fx_snapshot.get("prev_day_rate_krw"),
+            fx_snapshot.get("avg_3m_rate_krw"),
+        )
+
+    def _delta_badge(
+        direction: str, arrow: str, diff_val: float, pct_val: float, prefix: str, down_word: str, up_word: str
+    ) -> str:
+        cls = "fx-delta-down" if direction == "down" else ("fx-delta-up" if direction == "up" else "fx-delta-flat")
+        if direction == "flat":
+            txt = f"{arrow} {prefix} 보합"
+        else:
+            word = down_word if direction == "down" else up_word
+            txt = f"{arrow} {prefix} {abs(diff_val):,.2f}원 {word} ({abs(pct_val):.2f}%)"
+        return f'<span class="fx-delta-pill {cls}">{html.escape(txt)}</span>'
+
+    avg_badge = _delta_badge(
+        str(trend.get("vs_avg_dir", "flat")),
+        str(trend.get("vs_avg_arrow", "→")),
+        float(trend.get("vs_avg_diff_krw", 0.0)),
+        float(trend.get("vs_avg_pct", 0.0)),
+        "평균 대비",
+        "낮음",
+        "높음",
+    )
+    prev_badge = _delta_badge(
+        str(trend.get("vs_prev_dir", "flat")),
+        str(trend.get("vs_prev_arrow", "→")),
+        float(trend.get("vs_prev_diff_krw", 0.0)),
+        float(trend.get("vs_prev_pct", 0.0)),
+        "어제 대비",
+        "하락",
+        "상승",
+    )
+    today_badge = _delta_badge(
+        str(trend.get("vs_prev_dir", "flat")),
+        str(trend.get("vs_prev_arrow", "→")),
+        float(trend.get("vs_prev_diff_krw", 0.0)),
+        float(trend.get("vs_prev_pct", 0.0)),
+        "전일 대비",
+        "하락",
+        "상승",
+    )
+
+    trend_card_cls = "fx-trend-card fx-trend-sim" if fx_snapshot["status"] == "simulated" else "fx-trend-card"
     st.markdown(
-        f'<div class="{banner_cls}">'
-        f'<span class="fx-chip"><b>💱 적용 환율: 1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</b></span>'
-        f'<span class="fx-chip fx-chip-sub">· {html.escape(str(fx_snapshot["basis_note"]))}</span>'
-        f'<span class="fx-chip fx-chip-sub">· 기준시각: {html.escape(str(fx_snapshot["fixed_at_kst"]))}</span>'
-        f'<span class="fx-chip fx-chip-sub">· 출처: {html.escape(str(fx_snapshot["source"]))}</span>'
+        f'<div class="{trend_card_cls}">'
+        f'<div class="fx-trend-grid">'
+        f'<div class="fx-stat-cell">'
+        f'<div class="fx-stat-label">📊 3개월 평균 환율</div>'
+        f'<div class="fx-stat-val-row">'
+        f'<span class="fx-stat-val">{float(trend["avg_3m_rate_krw"]):,.2f}원</span>'
+        f'{avg_badge}'
+        f'</div>'
+        f'<div class="fx-stat-meta">최근 {int(trend.get("history_days", 90))}일 기준 평균</div>'
+        f'</div>'
+        f'<div class="fx-stat-cell">'
+        f'<div class="fx-stat-label">🕒 전 영업일 (어제)</div>'
+        f'<div class="fx-stat-val-row">'
+        f'<span class="fx-stat-val">{float(trend["prev_day_rate_krw"]):,.2f}원</span>'
+        f'{prev_badge}'
+        f'</div>'
+        f'<div class="fx-stat-meta">직전 영업일 마감 기준</div>'
+        f'</div>'
+        f'<div class="fx-stat-cell fx-stat-today">'
+        f'<div class="fx-stat-label">💱 오늘 적용 환율 (1 USD)</div>'
+        f'<div class="fx-stat-val-row">'
+        f'<span class="fx-stat-val">{rate_val:,.2f}원</span>'
+        f'{today_badge}'
+        f'</div>'
+        f'<div class="fx-stat-meta">{html.escape(str(fx_snapshot["basis_note"]))} · {html.escape(str(fx_snapshot["fixed_at_kst"]))} · {html.escape(str(fx_snapshot["source"]))}</div>'
+        f'</div>'
+        f'</div>'
+        f'<div class="fx-tip-row">💡 <b>영업 포인트:</b> {html.escape(str(trend.get("sales_tip", "")))}</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -504,6 +702,19 @@ def main() -> None:
         st.warning(fx_snapshot["warning"])
 
     mode_sub_txt = "테스트 모드 ON" if test_mode else "실발송 모드"
+    fx_prod_items: list[str] = []
+    for r in fx_rows:
+        diff_krw = int(r["price_diff_krw"])
+        diff_note = f"기준대비 {diff_krw:+,}원" if diff_krw != 0 else "기준동일"
+        fx_prod_items.append(
+            f'<div class="fx-prod-row">'
+            f'<span class="fx-prod-name"><b>{html.escape(str(r["product_id"]))}</b> {html.escape(str(r["name"]))} '
+            f'<span class="fx-prod-usd">(${float(r["cost_usd"]):.0f})</span></span>'
+            f'<span class="fx-prod-price">{int(r["applied_price_krw"]):,}원 '
+            f'<span class="fx-prod-diff">({html.escape(diff_note)})</span></span>'
+            f'</div>'
+        )
+    fx_prod_rows_html = "".join(fx_prod_items)
     st.markdown(
         f'<div class="kpi-grid">'
         f'<div class="kpi-card"><div class="kpi-label">오늘 DM 발송</div>'
@@ -512,9 +723,8 @@ def main() -> None:
         f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
         f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
         f'<div class="kpi-sub">발송 제한 {blocked_count}곳</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">환율 연동 품목</div>'
-        f'<div class="kpi-val">{len(fx_rows)}종 자동 반영</div>'
-        f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원 연동</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">환율 연동 품목 실시간 단가 ({len(fx_rows)}종 · 1 USD = {rate_val:,.2f}원)</div>'
+        f'<div class="fx-prod-list">{fx_prod_rows_html}</div></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -602,18 +812,6 @@ def main() -> None:
                 ]
             )
             st.dataframe(price_df, use_container_width=True, hide_index=True)
-
-            if fx_rows and abs(float(fx_snapshot["rate_krw"]) - baseline_fx) >= 0.5:
-                fx_item_summary = " · ".join(
-                    f"**{r['product_id']} {r['name']}** {r['applied_price_krw']:,}원 ({r['price_diff_krw']:+,}원)"
-                    for r in fx_rows
-                )
-                sample_r = fx_rows[0]
-                st.info(
-                    f"🛡️ **역마진 방어 효과 (외화 품목 {len(fx_rows)}종)**: 기준환율 {baseline_fx:,.0f}원 대비 "
-                    f"현재 {float(fx_snapshot['rate_krw']):,.2f}원 반영 → {fx_item_summary} "
-                    f"(목표 이익률 {sample_r['margin_pct']:.1f}% 방어 · 미반영 시 {sample_r['old_price_margin_pct']:.1f}%로 하락)."
-                )
 
             # DM Draft Editor + Template Selector + AI Refine
             draft_head_l, draft_head_r = st.columns([1.5, 1.0])
