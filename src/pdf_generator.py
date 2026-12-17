@@ -116,8 +116,8 @@ def _build_proposal_sections(
         benefit_banner = f"첫 거래 도입 혜택: {settings['first_order_benefit']}"
 
     fx_footnote = (
-        f"적용 환율: 1 USD = {rate_krw:,.2f}원 ({fx_snapshot.get('fixed_at_kst', '')} · "
-        f"{fx_snapshot.get('source', '')}) | 본 단가는 VAT 별도이며, 기준환율 고시일 기준 유효기간 내 적용됩니다."
+        f"적용 환율: 1 USD = {rate_krw:,.2f}원 ({fx_snapshot.get('fixed_at_kst', '')} 기준) | "
+        "본 단가는 VAT 별도이며, 기준환율 고시일 기준 유효기간 내 적용됩니다."
     )
 
     rep_name = str(customer.get("rep_name") or "영업담당자")

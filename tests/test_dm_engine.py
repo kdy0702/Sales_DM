@@ -98,6 +98,8 @@ def test_pdf_generation_and_send_dm_logging(tmp_path: Path) -> None:
     joined_sections = "\n".join(str(v) for v in sections.values())
     for forbidden in ("<b>", "</b>", "(광고)", "수신거부", "예상 이익률", "맞춤 DM"):
         assert forbidden not in joined_sections
+    assert FX_SNAPSHOT["source"] not in sections["fx_footnote"]
+    assert "open.er-api.com" not in sections["fx_footnote"]
 
     c06 = db["customer_map"]["C06"]
     d06 = build_dm_draft(c06, pricing, FX_SNAPSHOT, db["templates"], db["settings"])
