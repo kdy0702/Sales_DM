@@ -28,10 +28,14 @@ def test_guardrails_eligible_and_blocked_customers() -> None:
     templates = db["templates"]
     settings = db["settings"]
 
-    # C01: Sales within 6 months -> eligible (맞춤 DM, T01)
+    # C01: Sales within 6 months -> eligible (맞춤 DM, T01) & manual T04 template override
     c01 = db["customer_map"]["C01"]
     d01 = build_dm_draft(c01, pricing, FX_SNAPSHOT, templates, settings)
     assert d01["template_id"] == "T01"
+    d01_t04 = build_dm_draft(c01, pricing, FX_SNAPSHOT, templates, settings, template_id_override="T04")
+    assert d01_t04["template_id"] == "T04"
+    assert d01_t04["dm_type"] == "환율 연동 단가 안내 DM"
+    assert d01_t04["subject"].startswith("(광고)")
     v01 = validate_dm_eligibility(c01, d01["subject"], d01["body"], 0, settings, REF_DATE)
     assert v01["eligible"] is True
 

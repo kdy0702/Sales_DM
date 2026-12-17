@@ -43,5 +43,23 @@
     "cost_krw": 60000,
     "cost_usd": null,
     "standard_price_krw": 150000
+  },
+  {
+    "product_id": "P06",
+    "name": "고정밀 센서 모듈",
+    "category": "제품",
+    "unit": "개",
+    "cost_krw": null,
+    "cost_usd": 250.0,
+    "standard_price_krw": 441000
+  },
+  {
+    "product_id": "P07",
+    "name": "클라우드 보안 라이선스",
+    "category": "서비스",
+    "unit": "년",
+    "cost_krw": null,
+    "cost_usd": 180.0,
+    "standard_price_krw": 317520
   }
 ]

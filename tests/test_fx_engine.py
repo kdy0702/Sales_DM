@@ -96,9 +96,20 @@ def test_calculate_product_pricing_and_margin_defense() -> None:
     assert p03_base["margin_pct"] == 16.7
 
     rows_1550 = calculate_product_pricing(products, fx_rate_krw=1550.0, markup_pct=20.0, baseline_fx_rate=1470.0)
+    fx_rows = [r for r in rows_1550 if r["is_fx_linked"]]
+    assert [r["product_id"] for r in fx_rows] == ["P03", "P06", "P07"]
+
     p03_high = next(r for r in rows_1550 if r["product_id"] == "P03")
     assert p03_high["unit_cost_krw"] == 186000
     assert p03_high["applied_price_krw"] == 223200
     assert p03_high["price_diff_krw"] == 11520
     assert p03_high["margin_pct"] == 16.7
     assert p03_high["old_price_margin_pct"] < p03_high["margin_pct"]
+
+    p06_high = next(r for r in rows_1550 if r["product_id"] == "P06")
+    assert p06_high["unit_cost_krw"] == 387500
+    assert p06_high["applied_price_krw"] == 465000
+
+    p07_high = next(r for r in rows_1550 if r["product_id"] == "P07")
+    assert p07_high["unit_cost_krw"] == 279000
+    assert p07_high["applied_price_krw"] == 334800

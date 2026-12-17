@@ -11,10 +11,10 @@ from src.llm_client import call_nvidia_chat, is_nvidia_configured
 KST = timezone(timedelta(hours=9))
 
 SALES_DM_QUICK_QUESTIONS: list[str] = [
-    "오늘 기준환율과 수입 부품 세트(P03) 적용 단가 알려줘",
-    "지금 DM 발송 가능한 고객과 차단되는 고객 사유 정리해줘",
+    "오늘 기준환율과 환율 연동 품목(P03·P06·P07) 판매단가 알려줘",
+    "지금 DM 발송 가능한 고객과 발송 제한 고객 사유 정리해줘",
     "가나산업 최근 거래 내역과 고객 니즈 메모 요약해줘",
-    "세금계산서 미발행이나 입금 미확인 건만 뽑아줘",
+    "누적 매출 상위 TOP 5 거래처와 주요 구매 상품 정리해줘",
 ]
 
 # NOTE: Unlike the legacy Superstore chatbot, FX ("환율") is a core in-scope domain here.
@@ -22,6 +22,9 @@ _IN_SCOPE_TERMS: tuple[str, ...] = (
     "영업",
     "세일즈",
     "매출",
+    "상위",
+    "top",
+    "순위",
     "이익",
     "이익률",
     "마진",
@@ -36,6 +39,11 @@ _IN_SCOPE_TERMS: tuple[str, ...] = (
     "krw",
     "수입",
     "부품",
+    "센서",
+    "라이선스",
+    "p03",
+    "p06",
+    "p07",
     "dm",
     "메일",
     "이메일",
@@ -45,6 +53,8 @@ _IN_SCOPE_TERMS: tuple[str, ...] = (
     "문구",
     "발송",
     "차단",
+    "제한",
+    "점검",
     "가드레일",
     "가능",
     "동의",
@@ -57,11 +67,6 @@ _IN_SCOPE_TERMS: tuple[str, ...] = (
     "상품",
     "패키지",
     "서비스",
-    "세금계산서",
-    "미발행",
-    "입금",
-    "미확인",
-    "미수금",
     "담당자",
     "김영업",
     "이영업",
@@ -217,7 +222,7 @@ def _build_sales_db_evidence(
                 f"내부 단위원가 {row['unit_cost_krw']:,}원/{row['unit']} (이익률 {row['margin_pct']:.1f}%)"
             )
 
-    evidence_lines.append("\n[DM 발송 자격 현황 (5중 가드레일)]")
+    evidence_lines.append("\n[DM 발송 전 점검 현황]")
     evidence_lines.append(
         f"- 발송 가능 ({len(eligible_items)}곳): "
         + ", ".join(f"{it['customer']['customer_id']} {it['customer']['name']}" for it in eligible_items)
@@ -225,7 +230,7 @@ def _build_sales_db_evidence(
     for it in blocked_items:
         cust = it["customer"]
         reasons = "; ".join(it["validation"]["blocking_reasons"])
-        evidence_lines.append(f"- 발송 차단 {cust['customer_id']} {cust['name']}: {reasons}")
+        evidence_lines.append(f"- 발송 제한 {cust['customer_id']} {cust['name']}: {reasons}")
 
     target_customers = list(matched_customers)
     if not target_customers and selected_customer_id and selected_customer_id in db_state.get("customer_map", {}):
@@ -236,7 +241,7 @@ def _build_sales_db_evidence(
         for cust in target_customers[:4]:
             ev = eval_map.get(cust["customer_id"], {})
             val = ev.get("validation", {})
-            status_txt = "발송 가능" if val.get("eligible") else f"차단 ({'; '.join(val.get('blocking_reasons', []))})"
+            status_txt = "발송 가능" if val.get("eligible") else f"발송 제한 ({'; '.join(val.get('blocking_reasons', []))})"
             evidence_lines.append(
                 f"- {cust['customer_id']} {cust['name']} ({cust['industry']} · {cust['customer_type']} · 담당 {cust['rep_name']}): "
                 f"누적매출 {cust['total_sales']:,}원 ({cust['sale_count']}건), 최근거래 {cust['last_sale_date'] or '없음'}, "
@@ -244,24 +249,17 @@ def _build_sales_db_evidence(
                 f"DM 상태 [{status_txt}]"
             )
             for s in cust.get("recent_sales", [])[:3]:
-                tax_txt = "발행" if s.get("tax_invoice_issued") else "미발행"
-                pay_txt = "입금확인" if s.get("payment_confirmed") else "미입금"
                 evidence_lines.append(
-                    f"  · {s['trade_date']} | {s['product_name']} {s['quantity']}개 | {s['revenue']:,}원 | 계산서:{tax_txt} / {pay_txt}"
+                    f"  · {s['trade_date']} | {s['product_name']} {s['quantity']}개 | {s['revenue']:,}원"
                 )
 
-    unissued = summary.get("unissued_tax_sales", [])
-    unpaid = summary.get("unpaid_sales", [])
-    evidence_lines.append("\n[세금계산서 미발행 / 입금 미확인 현황]")
-    evidence_lines.append(
-        f"- 세금계산서 미발행 {len(unissued)}건 (합계 {sum(int(s['revenue']) for s in unissued):,}원) / "
-        f"입금 미확인 {len(unpaid)}건 (합계 {sum(int(s['revenue']) for s in unpaid):,}원)"
-    )
-    for s in unpaid[:8]:
-        tax_txt = "발행" if s.get("tax_invoice_issued") else "미발행"
-        pay_txt = "입금완료" if s.get("payment_confirmed") else "미확인"
+    top_customers = list(summary.get("top_customers") or [])[:5]
+    evidence_lines.append("\n[누적 매출 상위 거래처 TOP 5]")
+    for rank, cust in enumerate(top_customers, start=1):
         evidence_lines.append(
-            f"- {s['trade_date']} {s['customer_name']} ({s['product_name']}): {s['revenue']:,}원 | 세금계산서 {tax_txt} · 입금 {pay_txt} (담당 {s['rep_name']})"
+            f"- {rank}위 {cust['customer_id']} {cust['name']} ({cust['industry']}): "
+            f"누적매출 {cust['total_sales']:,}원 ({cust['sale_count']}건) | "
+            f"주요상품 [{cust.get('main_products') or '-'}] | 담당 {cust['rep_name']}"
         )
 
     evidence_lines.append(
@@ -274,14 +272,14 @@ def _build_sales_db_evidence(
         "data/products.json",
         "data/sales.json",
         "fx_engine (Daily 09:00 KST Lock)",
-        "dm_engine (5중 법적·형식 가드레일)",
+        "dm_engine (발송 전 점검 규칙)",
     ]
     ctx = {
         "eligible_items": eligible_items,
         "blocked_items": blocked_items,
         "target_customers": target_customers,
-        "unissued": unissued,
-        "unpaid": unpaid,
+        "top_customers": top_customers,
+        "total_revenue": int(summary.get("total_revenue") or 0),
     }
     return "\n".join(evidence_lines), citations, ctx
 
@@ -296,9 +294,9 @@ def _build_offline_dm_answer(
     q_lower = question.lower()
     sections: list[str] = ["**Sales DB 실시간 조회 결과입니다.**"]
 
-    wants_fx = any(k in q_lower for k in ("환율", "달러", "usd", "단가", "p03", "수입", "마진", "원가"))
-    wants_dm = any(k in q_lower for k in ("발송", "차단", "가능", "동의", "가드레일", "dm", "수신"))
-    wants_tax_pay = any(k in q_lower for k in ("세금계산서", "미발행", "입금", "미확인", "미수금"))
+    wants_fx = any(k in q_lower for k in ("환율", "달러", "usd", "단가", "p03", "p06", "p07", "수입", "센서", "라이선스", "마진", "원가"))
+    wants_dm = any(k in q_lower for k in ("발송", "차단", "제한", "점검", "가능", "동의", "가드레일", "dm", "수신"))
+    wants_top_sales = any(k in q_lower for k in ("상위", "top", "순위", "매출"))
     target_customers = ctx.get("target_customers") or []
 
     if wants_fx:
@@ -310,25 +308,25 @@ def _build_offline_dm_answer(
         for row in pricing_rows:
             if row["is_fx_linked"]:
                 sections.append(
-                    f"- **{row['product_id']} {row['name']}**: 원가 ${row['cost_usd']:.0f} ({row['unit_cost_krw']:,}원) → "
-                    f"**적용 단가 {row['applied_price_krw']:,}원** (기준 1,470원 대비 {row['price_diff_krw']:+,}원, 이익률 {row['margin_pct']:.1f}%)"
+                    f"- **{row['product_id']} {row['name']}**: 원가 ${row['cost_usd']:.0f} ({row['unit_cost_krw']:,}원/{row['unit']}) → "
+                    f"**판매단가 {row['applied_price_krw']:,}원/{row['unit']}** (기준 1,470원 대비 {row['price_diff_krw']:+,}원, 이익률 {row['margin_pct']:.1f}%)"
                 )
             else:
-                sections.append(f"- {row['product_id']} {row['name']}: 고정가 {row['applied_price_krw']:,}원 (이익률 {row['margin_pct']:.1f}%)")
+                sections.append(f"- {row['product_id']} {row['name']}: 고정가 {row['applied_price_krw']:,}원/{row['unit']} (이익률 {row['margin_pct']:.1f}%)")
 
     if wants_dm:
         eligible = ctx["eligible_items"]
         blocked = ctx["blocked_items"]
         sections.append(
-            f"\n**{'2' if wants_fx else '1'}) DM 발송 가능 / 차단 현황**\n"
+            f"\n**{'2' if wants_fx else '1'}) DM 발송 가능 / 발송 제한 현황**\n"
             f"- **발송 가능 ({len(eligible)}곳)**: "
             + ", ".join(f"{it['customer']['name']}({it['customer']['dm_type']})" for it in eligible)
         )
         for it in blocked:
             c = it["customer"]
-            sections.append(f"- **차단 · {c['customer_id']} {c['name']}**: {'; '.join(it['validation']['blocking_reasons'])}")
+            sections.append(f"- **발송 제한 · {c['customer_id']} {c['name']}**: {'; '.join(it['validation']['blocking_reasons'])}")
 
-    if target_customers and not (wants_tax_pay and not wants_dm and not wants_fx):
+    if target_customers and not (wants_top_sales and "top" in q_lower):
         sections.append("\n**거래처 상세 및 최근 거래**")
         for cust in target_customers[:3]:
             sections.append(
@@ -337,40 +335,34 @@ def _build_offline_dm_answer(
                 f"  · 주요상품: {cust.get('main_products') or '-'} | 니즈·메모: {cust.get('needs_memo') or '-'}"
             )
             for s in cust.get("recent_sales", [])[:3]:
-                tax_txt = "발행" if s.get("tax_invoice_issued") else "미발행"
-                pay_txt = "입금확인" if s.get("payment_confirmed") else "미입금"
                 sections.append(
-                    f"  · {s['trade_date']} | {s['product_name']} {s['quantity']}개 | {s['revenue']:,}원 ({tax_txt} / {pay_txt})"
+                    f"  · {s['trade_date']} | {s['product_name']} {s['quantity']}개 | {s['revenue']:,}원"
                 )
 
-    if wants_tax_pay:
-        unissued = ctx["unissued"]
-        unpaid = ctx["unpaid"]
+    if wants_top_sales:
+        top_customers = ctx.get("top_customers") or []
         sections.append(
-            f"\n**세금계산서 미발행 · 입금 미확인 현황**\n"
-            f"- 세금계산서 미발행: **{len(unissued)}건** (합계 {sum(int(s['revenue']) for s in unissued):,}원)\n"
-            f"- 입금 미확인: **{len(unpaid)}건** (합계 {sum(int(s['revenue']) for s in unpaid):,}원)"
+            f"\n**누적 매출 상위 거래처 TOP {len(top_customers)}** (전체 누적 매출 {ctx.get('total_revenue', 0):,}원)"
         )
-        for s in unpaid:
-            tax_txt = "발행" if s.get("tax_invoice_issued") else "미발행"
-            pay_txt = "입금완료" if s.get("payment_confirmed") else "미확인"
+        for rank, cust in enumerate(top_customers, start=1):
             sections.append(
-                f"- {s['trade_date']} | {s['customer_name']} | {s['product_name']} | {s['revenue']:,}원 "
-                f"(계산서: {tax_txt} / 입금: {pay_txt}, 담당 {s['rep_name']})"
+                f"- **{rank}위 · {cust['customer_id']} {cust['name']}** ({cust['industry']}): "
+                f"**{cust['total_sales']:,}원** ({cust['sale_count']}건) · 주요상품 {cust.get('main_products') or '-'}"
             )
 
     if len(sections) == 1:
         rate = float(fx_snapshot.get("rate_krw") or 1470.0)
-        p03 = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
+        fx_rows = [r for r in pricing_rows if r["is_fx_linked"]]
+        fx_summary = ", ".join(f"{r['product_id']} {r['applied_price_krw']:,}원" for r in fx_rows)
         sections.append(
             f"\n- **금일 기준환율**: {rate:,.2f}원 ({fx_snapshot.get('fixed_at_kst', '')})"
-            + (f" → 수입 부품 세트(P03) {p03['applied_price_krw']:,}원" if p03 else "")
+            + (f" → 환율 연동 3종({fx_summary})" if fx_summary else "")
         )
         sections.append(
-            f"- **DM 발송 가능**: {len(ctx['eligible_items'])}곳 / **차단**: {len(ctx['blocked_items'])}곳"
+            f"- **DM 발송 가능**: {len(ctx['eligible_items'])}곳 / **발송 제한**: {len(ctx['blocked_items'])}곳"
         )
         sections.append(
-            f"- **미수금 관리**: 세금계산서 미발행 {len(ctx['unissued'])}건, 입금 미확인 {len(ctx['unpaid'])}건"
+            f"- **전체 누적 매출**: {ctx.get('total_revenue', 0):,}원 (상위 거래처 {len(ctx.get('top_customers', []))}곳)"
         )
 
     return "\n".join(sections)

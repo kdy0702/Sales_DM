@@ -34,8 +34,14 @@ def _parse_iso_date(value: str) -> date | None:
 def select_template(
     customer: dict[str, Any],
     templates: list[dict[str, Any]],
+    template_id_override: str | None = None,
 ) -> dict[str, Any]:
-    """Select the most specific DM template by (dm_type, industry) falling back to '전체'."""
+    """Select template by explicit override or by (dm_type, industry) falling back to '전체'."""
+    if template_id_override:
+        for tpl in templates:
+            if tpl.get("template_id") == template_id_override:
+                return tpl
+
     dm_type = customer.get("dm_type", "표준 제안서 DM")
     industry = customer.get("industry", "")
 
@@ -73,9 +79,10 @@ def build_dm_draft(
     templates: list[dict[str, Any]],
     settings: dict[str, Any],
     custom_note_override: str | None = None,
+    template_id_override: str | None = None,
 ) -> dict[str, Any]:
     """Render DM subject and body from template, customer context, and FX-adjusted pricing."""
-    tpl = select_template(customer, templates)
+    tpl = select_template(customer, templates, template_id_override=template_id_override)
     company_info = (
         f"{settings.get('company_name', '')} | {settings.get('contact_info', '')}"
     ).strip(" |")
@@ -123,7 +130,7 @@ def build_dm_draft(
 
     return {
         "template_id": tpl.get("template_id", ""),
-        "dm_type": customer.get("dm_type", tpl.get("dm_type", "")),
+        "dm_type": tpl.get("dm_type", customer.get("dm_type", "")),
         "subject": subject,
         "body": body,
         "custom_note_used": custom_note,
@@ -332,7 +339,7 @@ def send_dm(
             "fx_rate_krw": float(fx_snapshot.get("rate_krw") or 1470.0),
             "p03_applied_price_krw": p03_price,
             "status": "발송차단",
-            "delivery_channel": "가드레일 차단",
+            "delivery_channel": "발송 제한 (사전 점검 미충족)",
             "blocking_reasons": validation["blocking_reasons"],
             "elapsed_seconds": round(float(elapsed_seconds or 0.0), 3),
             "pdf_path": "",

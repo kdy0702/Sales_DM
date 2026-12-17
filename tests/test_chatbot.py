@@ -65,6 +65,21 @@ def test_quick_questions_and_fx_in_scope() -> None:
     )
     assert "고객 안내용 공식 판매단가 223,200원/박스" in evidence_text
     assert "내부 단위원가 186,000원/박스" in evidence_text
+    assert "고정밀 센서 모듈" in evidence_text
+    assert "클라우드 보안 라이선스" in evidence_text
+    assert "누적 매출 상위 거래처 TOP 5" in evidence_text
+    assert "세금계산서 미발행" not in evidence_text
+
+    top_res = answer_sales_dm_question(
+        question=SALES_DM_QUICK_QUESTIONS[3],
+        db_state=db,
+        fx_snapshot=FX_SNAPSHOT,
+        pricing_rows=pricing,
+        offline=True,
+        reference_date=REF_DATE,
+    )
+    assert top_res["in_scope"] is True
+    assert "다라유통" in top_res["answer"]
 
 
 def test_out_of_scope_refusal_and_selected_customer_context() -> None:

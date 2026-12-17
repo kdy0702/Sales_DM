@@ -25,6 +25,7 @@ from src.dm_ai import refine_custom_message
 from src.dm_engine import (
     build_dm_draft,
     is_smtp_configured,
+    select_template,
     send_dm,
     validate_dm_eligibility,
 )
@@ -335,7 +336,7 @@ def _init_session_state() -> None:
 
 
 def _customer_option_label(cust: dict[str, Any], eligible: bool) -> str:
-    badge = "발송 가능" if eligible else "🚫 차단"
+    badge = "발송 가능" if eligible else "🚫 발송 제한"
     return f"{cust['customer_id']} · {cust['name']} [{cust['customer_type']} / {badge}]"
 
 
@@ -487,7 +488,7 @@ def main() -> None:
 
     eligible_count = sum(1 for ok in eligible_map.values() if ok)
     blocked_count = len(customers) - eligible_count
-    p03_top = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
+    fx_rows = [r for r in pricing_rows if r["is_fx_linked"]]
 
     banner_cls = "fx-banner fx-banner-sim" if fx_snapshot["status"] == "simulated" else "fx-banner"
     st.markdown(
@@ -502,7 +503,6 @@ def main() -> None:
     if fx_snapshot.get("warning"):
         st.warning(fx_snapshot["warning"])
 
-    p03_price_txt = f"{p03_top['applied_price_krw']:,}원" if p03_top else "-"
     mode_sub_txt = "테스트 모드 ON" if test_mode else "실발송 모드"
     st.markdown(
         f'<div class="kpi-grid">'
@@ -511,10 +511,10 @@ def main() -> None:
         f'<div class="kpi-sub">{mode_sub_txt}</div></div>'
         f'<div class="kpi-card"><div class="kpi-label">발송 가능 고객</div>'
         f'<div class="kpi-val">{eligible_count} / {len(customers)}곳</div>'
-        f'<div class="kpi-sub">가드레일 차단 {blocked_count}곳</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">수입 품목(P03) 단가</div>'
-        f'<div class="kpi-val">{p03_price_txt}</div>'
-        f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원</div></div>'
+        f'<div class="kpi-sub">발송 제한 {blocked_count}곳</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">환율 연동 품목</div>'
+        f'<div class="kpi-val">{len(fx_rows)}종 자동 반영</div>'
+        f'<div class="kpi-sub">1 USD = {float(fx_snapshot["rate_krw"]):,.2f}원 연동</div></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -547,6 +547,14 @@ def main() -> None:
             custom_note_override = st.session_state["custom_notes"].get(selected_cid)
             note_ver = st.session_state["custom_note_versions"].get(selected_cid, 0)
 
+            tpl_map = {t["template_id"]: t for t in templates}
+            tpl_ids = [t["template_id"] for t in templates]
+            auto_tpl_id = select_template(customer, templates)["template_id"]
+            tpl_widget_key = f"dm_template_select_{selected_cid}"
+            active_tpl_id = st.session_state.get(tpl_widget_key, auto_tpl_id)
+            if active_tpl_id not in tpl_map:
+                active_tpl_id = auto_tpl_id
+
             base_draft = build_dm_draft(
                 customer=customer,
                 pricing_rows=pricing_rows,
@@ -554,6 +562,7 @@ def main() -> None:
                 templates=templates,
                 settings=settings,
                 custom_note_override=custom_note_override,
+                template_id_override=active_tpl_id,
             )
 
             # Customer Summary + Guardrail Card
@@ -594,16 +603,19 @@ def main() -> None:
             )
             st.dataframe(price_df, use_container_width=True, hide_index=True)
 
-            p03 = next((r for r in pricing_rows if r["product_id"] == "P03"), None)
-            if p03 and abs(float(fx_snapshot["rate_krw"]) - baseline_fx) >= 0.5:
+            if fx_rows and abs(float(fx_snapshot["rate_krw"]) - baseline_fx) >= 0.5:
+                fx_item_summary = " · ".join(
+                    f"**{r['product_id']} {r['name']}** {r['applied_price_krw']:,}원 ({r['price_diff_krw']:+,}원)"
+                    for r in fx_rows
+                )
+                sample_r = fx_rows[0]
                 st.info(
-                    f"🛡️ **역마진 방어 효과 ({p03['name']})**: 기준환율 {baseline_fx:,.0f}원 대비 "
-                    f"현재 {float(fx_snapshot['rate_krw']):,.2f}원 반영 시 판매단가 **{p03['applied_price_krw']:,}원** "
-                    f"({p03['price_diff_krw']:+,}원 조정) · **이익률 {p03['margin_pct']:.1f}% 방어** "
-                    f"(옛 단가 {p03['baseline_price_krw']:,}원 유지 시 이익률 {p03['old_price_margin_pct']:.1f}%로 하락)."
+                    f"🛡️ **역마진 방어 효과 (외화 품목 {len(fx_rows)}종)**: 기준환율 {baseline_fx:,.0f}원 대비 "
+                    f"현재 {float(fx_snapshot['rate_krw']):,.2f}원 반영 → {fx_item_summary} "
+                    f"(목표 이익률 {sample_r['margin_pct']:.1f}% 방어 · 미반영 시 {sample_r['old_price_margin_pct']:.1f}%로 하락)."
                 )
 
-            # DM Draft Editor + AI Refine
+            # DM Draft Editor + Template Selector + AI Refine
             draft_head_l, draft_head_r = st.columns([1.5, 1.0])
             with draft_head_l:
                 st.markdown("##### ✉️ 3. DM 초안 및 공식 제안서 PDF")
@@ -620,6 +632,17 @@ def main() -> None:
                     st.session_state["ai_note_meta"][selected_cid] = ai_res
                     st.rerun()
 
+            selected_tpl_id = st.selectbox(
+                "DM 템플릿 선택",
+                options=tpl_ids,
+                index=tpl_ids.index(active_tpl_id),
+                format_func=lambda tid: (
+                    f"{tid} · {tpl_map[tid]['dm_type']} ({tpl_map[tid]['target_industry']})"
+                    + (" ★자동 추천" if tid == auto_tpl_id else "")
+                ),
+                key=tpl_widget_key,
+            )
+
             if selected_cid in st.session_state["ai_note_meta"]:
                 meta = st.session_state["ai_note_meta"][selected_cid]
                 mode_tag = "NVIDIA NIM 생성" if meta["used_live_llm"] else "오프라인 안전 문구"
@@ -629,8 +652,8 @@ def main() -> None:
                 )
 
             fx_key_part = f"{float(fx_snapshot['rate_krw']):.2f}"
-            subject_key = f"dm_subject_{selected_cid}_{fx_key_part}_{note_ver}"
-            body_key = f"dm_body_{selected_cid}_{fx_key_part}_{note_ver}"
+            subject_key = f"dm_subject_{selected_cid}_{selected_tpl_id}_{fx_key_part}_{note_ver}"
+            body_key = f"dm_body_{selected_cid}_{selected_tpl_id}_{fx_key_part}_{note_ver}"
 
             edited_subject = st.text_input("DM 제목", value=base_draft["subject"], key=subject_key)
             edited_body = st.text_area("DM 본문 (수정 가능)", value=base_draft["body"], height=195, key=body_key)
@@ -651,7 +674,7 @@ def main() -> None:
             )
 
             with c_guard:
-                st.markdown("##### 🛡️ 5중 발송 가드레일")
+                st.markdown("##### 🛡️ 발송 전 점검사항")
                 for chk in validation["checks"]:
                     cls = "guard-pass" if chk["passed"] else "guard-fail"
                     icon = "✅" if chk["passed"] else "🚫"
@@ -706,7 +729,7 @@ def main() -> None:
                 )
             with btn_send:
                 if st.button(
-                    "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 가드레일 차단 (발송 불가)",
+                    "🚀 원클릭 DM 발송" if validation["eligible"] else "🚫 발송 조건 미충족 (발송 불가)",
                     key="btn_one_click_send_dm",
                     type="primary",
                     disabled=not validation["eligible"],
@@ -736,7 +759,7 @@ def main() -> None:
                             f"{entry['customer_name']} 발송 완료! ({entry['elapsed_seconds']:.1f}초 · P03 {entry['p03_applied_price_krw']:,}원)"
                         )
                     else:
-                        st.session_state["pending_toast"] = "가드레일에 의해 발송이 차단되었습니다."
+                        st.session_state["pending_toast"] = "발송 전 점검 항목 미충족으로 발송이 제한되었습니다."
                     st.rerun()
 
         with tab_logs:
@@ -775,10 +798,10 @@ def main() -> None:
 
         st.caption("원클릭 빠른 질문")
         quick_buttons = [
-            ("💱 P03 환율·단가", SALES_DM_QUICK_QUESTIONS[0]),
-            ("🛡️ 발송 가능·차단", SALES_DM_QUICK_QUESTIONS[1]),
+            ("💱 환율 연동 단가", SALES_DM_QUICK_QUESTIONS[0]),
+            ("🛡️ 발송 가능·제한", SALES_DM_QUICK_QUESTIONS[1]),
             ("🏢 선택 고객 요약", f"{customer['name']} 최근 거래 내역과 고객 니즈 메모 요약해줘"),
-            ("🧾 미발행·미입금", SALES_DM_QUICK_QUESTIONS[3]),
+            ("🏆 매출 TOP 거래처", SALES_DM_QUICK_QUESTIONS[3]),
         ]
         qb_row1 = st.columns(2, gap="small")
         for idx in range(2):
@@ -801,9 +824,9 @@ def main() -> None:
                     '<div class="chat-welcome-box">'
                     '<b>안녕하세요! Sales DB Copilot입니다.</b><br/>'
                     '위의 빠른 질문 버튼을 누르거나 아래 입력창에 궁금한 내용을 적어주세요.<br/><br/>'
-                    '• <i>"환율 오르면 P03 단가 얼마야?"</i><br/>'
+                    '• <i>"환율 오르면 P03·P06·P07 단가 얼마야?"</i><br/>'
                     '• <i>"이 고객 최근 거래랑 메모 알려줘"</i><br/>'
-                    '• <i>"세금계산서 미발행 건만 정리해줘"</i>'
+                    '• <i>"누적 매출 상위 거래처 TOP 5 알려줘"</i>'
                     '</div>',
                     unsafe_allow_html=True,
                 )

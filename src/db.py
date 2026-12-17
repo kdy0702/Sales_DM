@@ -88,17 +88,14 @@ def load_all_data(data_dir: Path | str = DEFAULT_DATA_DIR) -> dict[str, Any]:
         c["rep_name"] = rep.get("name", c.get("rep_id", ""))
         c["rep_email"] = rep.get("email", "")
         c["recent_sales"] = cust_sales
-        c["unissued_tax_count"] = sum(
-            1 for item in cust_sales if not bool(item.get("tax_invoice_issued"))
-        )
-        c["unpaid_count"] = sum(
-            1 for item in cust_sales if not bool(item.get("payment_confirmed"))
-        )
         enriched_customers.append(c)
 
-    unissued_tax_sales = [s for s in enriched_sales if not bool(s.get("tax_invoice_issued"))]
-    unpaid_sales = [s for s in enriched_sales if not bool(s.get("payment_confirmed"))]
     total_revenue = sum(int(s.get("revenue") or 0) for s in enriched_sales)
+    top_customers = sorted(
+        [c for c in enriched_customers if c["total_sales"] > 0],
+        key=lambda item: item["total_sales"],
+        reverse=True,
+    )
 
     return {
         "customers": enriched_customers,
@@ -114,8 +111,7 @@ def load_all_data(data_dir: Path | str = DEFAULT_DATA_DIR) -> dict[str, Any]:
         "summary": {
             "total_customers": len(enriched_customers),
             "total_revenue": total_revenue,
-            "unissued_tax_sales": unissued_tax_sales,
-            "unpaid_sales": unpaid_sales,
+            "top_customers": top_customers,
         },
     }
 

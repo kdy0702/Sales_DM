@@ -12,7 +12,8 @@ from src.db import DEFAULT_DATA_DIR, append_dm_log, get_today_sent_count, load_a
 def test_load_all_data_computes_customer_types_and_sales() -> None:
     db = load_all_data(DEFAULT_DATA_DIR)
     assert db["summary"]["total_customers"] == 10
-    assert len(db["products"]) == 5
+    assert len(db["products"]) == 7
+    assert len(db["templates"]) == 4
     assert len(db["sales"]) == 12
 
     c01 = db["customer_map"]["C01"]
@@ -31,8 +32,10 @@ def test_load_all_data_computes_customer_types_and_sales() -> None:
     assert c09["customer_type"] == "매출 고객"
     assert c09["last_sale_date"] == "2026-04-15"
 
-    assert len(db["summary"]["unissued_tax_sales"]) > 0
-    assert len(db["summary"]["unpaid_sales"]) > 0
+    top_customers = db["summary"]["top_customers"]
+    assert len(top_customers) >= 5
+    assert top_customers[0]["customer_id"] == "C02"
+    assert top_customers[0]["total_sales"] >= top_customers[1]["total_sales"]
 
 
 def test_append_dm_log_and_today_count_isolated(tmp_path: Path) -> None:
