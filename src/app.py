@@ -49,7 +49,7 @@ st.markdown(
     }
     .block-container {
         max-width: 100% !important;
-        padding-top: 1.0rem !important;
+        padding-top: 3.6rem !important;
         padding-left: 1.8rem !important;
         padding-right: 1.8rem !important;
         padding-bottom: 1.5rem !important;
@@ -252,7 +252,7 @@ st.markdown(
     /* Mobile Optimization: Galaxy S / Fold Outer & iPhone Pro / Pro Max (360px - 768px) */
     @media (max-width: 768px) {
         .block-container {
-            padding-top: 0.7rem !important;
+            padding-top: 3.4rem !important;
             padding-left: 0.75rem !important;
             padding-right: 0.75rem !important;
             padding-bottom: 1.25rem !important;
