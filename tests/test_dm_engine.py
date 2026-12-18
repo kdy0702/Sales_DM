@@ -39,12 +39,21 @@ def test_guardrails_eligible_and_blocked_customers() -> None:
     v01 = validate_dm_eligibility(c01, d01["subject"], d01["body"], 0, settings, REF_DATE)
     assert v01["eligible"] is True
 
-    # C06: Non-sales public institution with valid consent -> eligible (T03)
+    # C06: Non-sales public institution with valid consent -> eligible (T03) & custom_note supported in T02/T03
     c06 = db["customer_map"]["C06"]
     d06 = build_dm_draft(c06, pricing, FX_SNAPSHOT, templates, settings)
     assert d06["template_id"] == "T03"
     v06 = validate_dm_eligibility(c06, d06["subject"], d06["body"], 0, settings, REF_DATE)
     assert v06["eligible"] is True
+
+    d06_t02_custom = build_dm_draft(
+        c06, pricing, FX_SNAPSHOT, templates, settings, custom_note_override="커스텀 테스트 문구", template_id_override="T02"
+    )
+    d06_t03_custom = build_dm_draft(
+        c06, pricing, FX_SNAPSHOT, templates, settings, custom_note_override="커스텀 테스트 문구", template_id_override="T03"
+    )
+    assert "커스텀 테스트 문구" in d06_t02_custom["body"]
+    assert "커스텀 테스트 문구" in d06_t03_custom["body"]
 
     # C07: Non-sales without consent -> blocked
     c07 = db["customer_map"]["C07"]

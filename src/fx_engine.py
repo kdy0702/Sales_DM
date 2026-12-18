@@ -147,11 +147,20 @@ def compute_fx_trend_context(
             f"3개월 평균 대비 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 낮아 "
             "수입 품목 발주·견적 제안을 권유하기 가장 좋은 타이밍입니다."
         )
+        customer_fx_note = (
+            f"오늘 적용 환율이 전 영업일 대비 {abs(prev_diff):,.2f}원({abs(prev_pct):.2f}%), "
+            f"3개월 평균 대비 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 낮아져 "
+            "수입·외화 연동 품목을 보다 유리한 조건으로 검토하실 수 있는 시점입니다."
+        )
     elif prev_dir == "down":
         signal = "short_term_dip"
         sales_tip = (
             f"전 영업일 대비 {abs(prev_diff):,.2f}원({abs(prev_pct):.2f}%) 내려 단기 하락 구간입니다. "
             "하락분을 반영한 당일 단가로 빠른 발주 검토를 안내해 보세요."
+        )
+        customer_fx_note = (
+            f"오늘 적용 환율이 전 영업일 대비 {abs(prev_diff):,.2f}원({abs(prev_pct):.2f}%) 하락하여, "
+            "하락분이 반영된 금일 확정 단가로 부담을 낮춰 검토하실 수 있습니다."
         )
     elif prev_dir == "up" and avg_dir == "up":
         signal = "lock_before_rise"
@@ -160,6 +169,11 @@ def compute_fx_trend_context(
             f"3개월 평균 대비 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 상승세입니다. "
             "추가 상승 전 금일 확정 단가로 조기 발주·계약 고정을 제안하세요."
         )
+        customer_fx_note = (
+            f"최근 환율이 전 영업일 대비 {abs(prev_diff):,.2f}원({abs(prev_pct):.2f}%), "
+            f"3개월 평균 대비 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 상승 흐름을 보이고 있어, "
+            "추가 변동 전 금일 확정 단가 기준으로 조기 확정하시는 편이 유리합니다."
+        )
     elif prev_dir == "up" and avg_dir == "down":
         signal = "mixed_favorable"
         sales_tip = (
@@ -167,11 +181,19 @@ def compute_fx_trend_context(
             f"3개월 평균 대비로는 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 낮은 수준입니다. "
             "저점 구간을 활용한 발주 상담을 진행해 보세요."
         )
+        customer_fx_note = (
+            f"전 영업일 대비 소폭 변동은 있으나 3개월 평균 대비 {abs(avg_diff):,.2f}원({abs(avg_pct):.2f}%) 낮은 수준을 유지하고 있어, "
+            "금일 확정 단가로 합리적인 발주 검토가 가능합니다."
+        )
     else:
         signal = "neutral"
         sales_tip = (
             "전 영업일 및 3개월 평균과 유사한 보합 구간입니다. "
             "금일 확정 기준단가로 안정적인 납기·견적 상담을 진행하세요."
+        )
+        customer_fx_note = (
+            "최근 환율이 안정적인 보합 흐름을 유지하고 있어, "
+            "금일 확정 기준단가로 변동 부담 없이 납기와 견적 조건을 검토하실 수 있습니다."
         )
 
     return {
@@ -189,6 +211,7 @@ def compute_fx_trend_context(
         "vs_avg_arrow": avg_arrow,
         "sales_signal": signal,
         "sales_tip": sales_tip,
+        "customer_fx_note": customer_fx_note,
     }
 
 

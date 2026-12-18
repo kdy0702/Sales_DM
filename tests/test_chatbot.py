@@ -10,8 +10,13 @@ from src.chatbot import (
     answer_sales_dm_question,
 )
 from src.db import DEFAULT_DATA_DIR, load_all_data
-from src.dm_ai import refine_custom_message, verify_dm_grounding
-from src.fx_engine import calculate_product_pricing
+from src.dm_ai import (
+    DM_TONE_OPTIONS,
+    _extract_allowed_numbers,
+    refine_custom_message,
+    verify_dm_grounding,
+)
+from src.fx_engine import calculate_product_pricing, compute_fx_trend_context
 
 REF_DATE = date(2026, 12, 16)
 FX_SNAPSHOT = {
@@ -115,10 +120,26 @@ def test_dm_ai_refine_and_grounding_guard() -> None:
     db = load_all_data(DEFAULT_DATA_DIR)
     pricing = calculate_product_pricing(db["products"], 1550.0)
     c02 = db["customer_map"]["C02"]
+    fx_with_trend = {
+        **FX_SNAPSHOT,
+        "trend": compute_fx_trend_context(1550.0, 1476.5, 1455.2),
+    }
+    allowed_nums = _extract_allowed_numbers(c02, pricing, fx_with_trend)
 
-    refined = refine_custom_message(c02, pricing, FX_SNAPSHOT, offline=True)
-    assert refined["grounding_passed"] is True
-    assert refined["message"]
+    for tone in DM_TONE_OPTIONS:
+        refined = refine_custom_message(c02, pricing, fx_with_trend, tone=tone, offline=True)
+        assert refined["grounding_passed"] is True
+        assert refined["tone"] == tone
+        assert refined["message"]
+        ok, issues = verify_dm_grounding(refined["message"], allowed_nums)
+        assert ok is True, f"Grounding failed for tone={tone}: {issues}"
+        for forbidden in ("제안하세요", "안내해 보세요", "권유하기"):
+            assert forbidden not in refined["message"]
+
+    c_all_fx = {**c02, "main_products": "고정밀 센서 모듈, 클라우드 보안 라이선스"}
+    fx_refined = refine_custom_message(c_all_fx, pricing, fx_with_trend, tone="환율 타이밍·발주 권유", offline=True)
+    assert "고정밀 센서 모듈" in fx_refined["message"]
+    assert "클라우드 보안 라이선스" in fx_refined["message"]
 
     ok_bad_var, issues_var = verify_dm_grounding("안녕하세요 {거래처명}님", [1550, 223200])
     assert ok_bad_var is False

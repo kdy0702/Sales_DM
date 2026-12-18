@@ -124,17 +124,25 @@ def test_compute_fx_trend_context_and_snapshot_fields(tmp_path: Path) -> None:
     assert down_trend["vs_avg_arrow"] == "▼"
     assert down_trend["sales_signal"] == "favorable_buy"
     assert "타이밍" in down_trend["sales_tip"]
+    for t in (down_trend,):
+        assert t["customer_fx_note"]
+        for forbidden in ("제안하세요", "안내해 보세요", "권유하기"):
+            assert forbidden not in t["customer_fx_note"]
 
     up_trend = compute_fx_trend_context(rate_krw=1510.0, prev_day_rate_krw=1476.5, avg_3m_rate_krw=1455.2)
     assert up_trend["vs_prev_dir"] == "up"
     assert up_trend["vs_prev_arrow"] == "▲"
     assert up_trend["vs_avg_dir"] == "up"
     assert up_trend["sales_signal"] == "lock_before_rise"
+    for forbidden in ("제안하세요", "안내해 보세요", "권유하기"):
+        assert forbidden not in up_trend["customer_fx_note"]
 
     flat_trend = compute_fx_trend_context(rate_krw=1470.0, prev_day_rate_krw=1470.0, avg_3m_rate_krw=1470.0)
     assert flat_trend["vs_prev_dir"] == "flat"
     assert flat_trend["vs_prev_arrow"] == "→"
     assert flat_trend["sales_signal"] == "neutral"
+    for forbidden in ("제안하세요", "안내해 보세요", "권유하기"):
+        assert forbidden not in flat_trend["customer_fx_note"]
 
     tmp_data = tmp_path / "data"
     shutil.copytree(DEFAULT_DATA_DIR, tmp_data)

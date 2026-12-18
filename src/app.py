@@ -21,7 +21,7 @@ import streamlit as st
 
 from src.chatbot import SALES_DM_QUICK_QUESTIONS, answer_sales_dm_question
 from src.db import DEFAULT_DATA_DIR, get_today_sent_count, load_all_data
-from src.dm_ai import refine_custom_message
+from src.dm_ai import DM_TONE_OPTIONS, refine_custom_message
 from src.dm_engine import (
     build_dm_draft,
     is_smtp_configured,
@@ -854,16 +854,37 @@ def main() -> None:
                 },
             )
 
-            # DM Draft Editor + Template Selector + AI Refine
+            # DM Draft Editor + Template Selector + AI Tone & Refine
             draft_head_l, draft_head_r = st.columns([1.5, 1.0])
             with draft_head_l:
                 st.markdown("##### ✉️ 3. DM 초안 및 공식 제안서 PDF")
+
+            sel_tpl_col, sel_tone_col = st.columns([1.35, 1.0])
+            with sel_tpl_col:
+                selected_tpl_id = st.selectbox(
+                    "DM 템플릿 선택",
+                    options=tpl_ids,
+                    index=tpl_ids.index(active_tpl_id),
+                    format_func=lambda tid: (
+                        f"{tid} · {tpl_map[tid]['dm_type']} ({tpl_map[tid]['target_industry']})"
+                        + (" ★자동 추천" if tid == auto_tpl_id else "")
+                    ),
+                    key=tpl_widget_key,
+                )
+            with sel_tone_col:
+                selected_tone = st.selectbox(
+                    "AI 문구 톤",
+                    options=list(DM_TONE_OPTIONS),
+                    key=f"ai_tone_{selected_cid}",
+                )
+
             with draft_head_r:
                 if st.button("✨ AI 맞춤 문구 다듬기", key=f"ai_refine_{selected_cid}", use_container_width=True):
                     ai_res = refine_custom_message(
                         customer=customer,
                         pricing_rows=pricing_rows,
                         fx_snapshot=fx_snapshot,
+                        tone=selected_tone,
                         offline=force_offline,
                     )
                     st.session_state["custom_notes"][selected_cid] = ai_res["message"]
@@ -871,24 +892,23 @@ def main() -> None:
                     st.session_state["ai_note_meta"][selected_cid] = ai_res
                     st.rerun()
 
-            selected_tpl_id = st.selectbox(
-                "DM 템플릿 선택",
-                options=tpl_ids,
-                index=tpl_ids.index(active_tpl_id),
-                format_func=lambda tid: (
-                    f"{tid} · {tpl_map[tid]['dm_type']} ({tpl_map[tid]['target_industry']})"
-                    + (" ★자동 추천" if tid == auto_tpl_id else "")
-                ),
-                key=tpl_widget_key,
-            )
-
-            if selected_cid in st.session_state["ai_note_meta"]:
-                meta = st.session_state["ai_note_meta"][selected_cid]
-                mode_tag = "NVIDIA NIM 생성" if meta["used_live_llm"] else "오프라인 안전 문구"
-                st.caption(
-                    f"✨ {mode_tag} · 수치/변수 검증 통과"
-                    + (f" ({meta['fallback_reason']})" if meta.get("fallback_reason") else "")
-                )
+            if selected_cid in st.session_state["custom_notes"]:
+                cap_col, reset_col = st.columns([1.75, 0.75], vertical_alignment="center")
+                with cap_col:
+                    if selected_cid in st.session_state["ai_note_meta"]:
+                        meta = st.session_state["ai_note_meta"][selected_cid]
+                        mode_tag = "NVIDIA NIM 생성" if meta["used_live_llm"] else "오프라인 안전 문구"
+                        tone_tag = f" ({meta['tone']})" if meta.get("tone") else ""
+                        st.caption(
+                            f"✨ {mode_tag}{tone_tag} · 수치/변수 검증 통과"
+                            + (f" ({meta['fallback_reason']})" if meta.get("fallback_reason") else "")
+                        )
+                with reset_col:
+                    if st.button("↩️ 기본 복원", key=f"ai_reset_{selected_cid}", use_container_width=True):
+                        st.session_state["custom_notes"].pop(selected_cid, None)
+                        st.session_state["ai_note_meta"].pop(selected_cid, None)
+                        st.session_state["custom_note_versions"][selected_cid] = note_ver + 1
+                        st.rerun()
 
             fx_key_part = f"{float(fx_snapshot['rate_krw']):.2f}"
             subject_key = f"dm_subject_{selected_cid}_{selected_tpl_id}_{fx_key_part}_{note_ver}"
